@@ -52,6 +52,20 @@ describe("ponte privada do painel", () => {
     }
     expect(enviar).not.toHaveBeenCalled();
   });
+  it("encaminha o planejamento por IA e a atividade da execução, e recusa variações", async () => {
+    const enviar = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ ok: true }));
+    const corpo = JSON.stringify({ plan_version: "abc" });
+    expect((await encaminhar(pedido("/planejar", "POST", jsonLocal, corpo), [...prefixo, "planejar"], env, enviar)).status).toBe(200);
+    expect((await encaminhar(pedido("/runs/r1/eventos"), [...prefixo, "runs", "r1", "eventos"], env, enviar)).status).toBe(200);
+    expect(enviar.mock.calls.map(([url]) => String(url))).toEqual([
+      "http://127.0.0.1:8790/v1/projetos/demo-01/planejar", "http://127.0.0.1:8790/v1/projetos/demo-01/runs/r1/eventos"]);
+    for (const [r, rota] of [
+      [pedido("/runs/r1/eventos", "POST", jsonLocal, "{}"), [...prefixo, "runs", "r1", "eventos"]],
+      [pedido("/runs/r1/eventos/x"), [...prefixo, "runs", "r1", "eventos", "x"]],
+      [pedido("/runs/../eventos"), [...prefixo, "runs", "..", "eventos"]],
+    ] as const) expect((await encaminhar(r, [...rota], env, enviar)).status).toBe(404);
+    expect(enviar).toHaveBeenCalledTimes(2);
+  });
   it("só envia cabeçalho de download quando o serviço autoriza o arquivo", async () => {
     const rota = [...prefixo, "runs", "r1", "arquivos", "pacote.zip"];
     const enviar = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ error: "Aguardando promoção" }, { status: 409 }))

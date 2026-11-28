@@ -49,3 +49,22 @@
 .op-files { display:flex; flex-wrap:wrap; gap:.5rem; }.op-files h3 { width:100%; }
 @media(max-width:48rem) { .op-grid { grid-template-columns:1fr; } .op-body { padding-top:1.5rem; } }
 @media(max-width:32rem) { .op-head { flex-wrap:wrap; }.op-head>div { gap:.6rem; }.op-meta>div { grid-template-columns:1fr; gap:.12rem; }.op-card { padding:1rem; } }
+.op-harness { display:flex; flex-wrap:wrap; align-items:center; gap:.35rem .75rem; margin:-.6rem 0 1.2rem; color:var(--k-ink-2); font-size:.85rem; }
+.op-harness strong { color:var(--k-ink); font-family:var(--font-mono,monospace); font-weight:600; }
+.op-harness[data-llm="true"] svg { color:var(--k-orange); }
+.op-inline-icon { display:inline-block; vertical-align:-.15em; margin-right:.4rem; }
+.op-doc { max-height:24rem; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; padding:.8rem; border-radius:8px; background:var(--k-page); font-family:var(--font-mono,monospace); font-size:.78rem; line-height:1.55; }
+.op-progress { color:var(--k-orange); font-size:.85rem; }
+.op-progress::before { content:""; display:inline-block; width:.5rem; height:.5rem; margin-right:.45rem; border-radius:50%; background:currentColor; animation:op-pulse 1.4s ease-in-out infinite; }
+@keyframes op-pulse { 50% { opacity:.25; } }
+@media (prefers-reduced-motion:reduce) { .op-progress::before { animation:none; } }
+.op-measure dl { display:grid; grid-template-columns:repeat(auto-fit,minmax(9.5rem,1fr)); gap:.5rem; margin-top:.5rem; }
+.op-measure dl>div { display:grid; gap:.15rem; padding:.55rem .7rem; background:var(--k-page); border-radius:8px; }
+.op-measure dd { font-variant-numeric:tabular-nums; }
+.op-timeline { max-height:22rem; overflow:auto; display:grid; gap:0; }
+.op-timeline li { display:grid; grid-template-columns:4.6rem minmax(0,1fr); gap:.6rem; padding:.45rem 0 .45rem .7rem; border-left:2px solid var(--k-line-strong); }
+.op-timeline li+li { border-top:1px solid var(--k-line); }
+.op-timeline li[data-tom="falha"] { border-left-color:var(--k-red); }
+.op-timeline li[data-tom="ok"] { border-left-color:var(--k-green); }
+.op-timeline time { color:var(--k-ink-2); font-family:var(--font-mono,monospace); font-size:.75rem; padding-top:.1rem; }
+.op-event-msg { font-family:var(--font-mono,monospace); font-size:.75rem; color:var(--k-ink-2); overflow-wrap:anywhere; margin-top:.15rem; }
