@@ -68,3 +68,5 @@
 .op-timeline li[data-tom="ok"] { border-left-color:var(--k-green); }
 .op-timeline time { color:var(--k-ink-2); font-family:var(--font-mono,monospace); font-size:.75rem; padding-top:.1rem; }
 .op-event-msg { font-family:var(--font-mono,monospace); font-size:.75rem; color:var(--k-ink-2); overflow-wrap:anywhere; margin-top:.15rem; }
+.op-dashboard { display:inline-flex; align-items:center; gap:.5rem; padding:.6rem .95rem; border-radius:8px; background:var(--k-ink); color:var(--k-page); font-weight:600; }
+.op-dashboard:hover { background:var(--k-ink-2); }

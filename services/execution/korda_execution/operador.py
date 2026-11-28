@@ -22,7 +22,7 @@ from services.planning import korda_planning as planejamento
 
 from .aprovacoes import ErroAprovacao, Registro, _evento, _invalidar, _json, _resumo_run as consultar_run
 from .artefatos import LIMITES, _diretorio, entregar, zip_entrega
-from .destino_bigquery import ErroPublicacao, publicar as publicar_bigquery
+from .destino_bigquery import ErroPublicacao, ler_selado, publicar as publicar_bigquery
 from .harness.config import ConfigHarness, ErroConfiguracao
 from .planejamento import planejar as planejar_construcao
 from .worker import FalhaExecucao, executar
@@ -42,6 +42,12 @@ CAMPOS_MEDICAO = ("executor", "modelo", "synthetic", "chamadas", "tentativas", "
                   "tokens_saida", "custo_usd", "custo_centavos", "custo_completo", "orcamento_usd", "duracao_s")
 # Executores que exigem o plano de construção (planejar) antes da aprovação 1.
 COM_CONSTRUCAO = ("chat", "falso")
+# Dashboard da entrega promovida: colunas usadas por gráfico e tabela, e teto de linhas.
+COLUNAS_PEDIDO = ("pedido_id", "viagem_id", "elegivel_custo", "custo_frete_rateado", "data_prevista", "data_realizada",
+                  "elegivel_otif", "no_prazo", "completo", "otif", "qt_itens", "qt_entregue")
+COLUNAS_VIAGEM = ("viagem_id", "veiculo_id", "tipo_viagem", "n_entregas", "carga", "capacidade", "unidade", "ocupacao",
+                  "acima_capacidade", "custo_frete_total", "custo_por_entrega")
+MAX_LINHAS_PAINEL = 20000
 
 
 class ErroOperador(ValueError):
@@ -544,6 +550,45 @@ class Operador:
                 eventos.append(evento)
         return {"run_id": run_id, "eventos": eventos[-MAX_EVENTOS:], "truncado": truncado or len(eventos) > MAX_EVENTOS,
                 "medicao": _medicao(pasta)}
+
+    def painel(self, run_id):
+        """Dados do dashboard: entrega.json e linhas de pedidos e viagens do pacote promovido, conferidos por hash."""
+        import csv
+        import io
+
+        with self.mutex, closing(self.registro._conectar()) as db:
+            _, _, fila = self._linhas(db)
+        if not fila or fila["run_id"] != run_id:
+            raise ErroOperador(404, "Execução desconhecida para este projeto.")
+        run = self.registro.consultar(run_id)
+        if run["state"] != "promovida":
+            raise ErroOperador(409, "O dashboard mostra apenas entregas promovidas (aprovação 2).")
+        pasta = self.raiz / "entregas" / run["destination"] / run_id
+        try:
+            selado = json.loads(_arquivo(pasta, "manifesto.json", 4 * 1024**2)).get("arquivos")
+            if not isinstance(selado, dict):
+                raise ValueError("manifesto sem inventário")
+            entrega = json.loads(ler_selado(pasta, "entrega.json", selado))
+
+            def linhas(nome, colunas):
+                leitor = csv.DictReader(io.StringIO(ler_selado(pasta, f"dados/{nome}", selado).decode("utf-8")))
+                saida = []
+                for i, linha in enumerate(leitor):
+                    if i >= MAX_LINHAS_PAINEL:
+                        return saida, True
+                    saida.append({c: linha.get(c) for c in colunas if c in linha})
+                return saida, False
+
+            pedidos, mais_pedidos = linhas("por_pedido.csv", COLUNAS_PEDIDO)
+            viagens, mais_viagens = linhas("por_viagem.csv", COLUNAS_VIAGEM)
+        except (ErroPublicacao, OSError, ValueError, UnicodeError):
+            raise ErroOperador(409, "O pacote promovido difere do manifesto ou está incompleto.") from None
+        try:
+            publicacao = json.loads(_arquivo(self.raiz / "publicacoes", f"{run_id}.json", 1024**2))
+        except FileNotFoundError:
+            publicacao = None
+        return {"run_id": run_id, "destination": run["destination"], "entrega": entrega, "pedidos": pedidos,
+                "viagens": viagens, "truncado": mais_pedidos or mais_viagens, "publicacao": publicacao}
 
     def baixar(self, run_id, nome):
         with self.mutex, closing(self.registro._conectar()) as db:
