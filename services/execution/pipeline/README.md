@@ -42,6 +42,12 @@ O manifesto de uma carga N1 descreve o estado acumulado observado. A comparaçã
 
 O contrato físico de exportação está em `vars.contrato_exportacao` de `projeto/dbt_project.yml`. O exportador usa essa definição para selecionar as colunas. O teste protegido `contrato_exportacao.sql` verifica, durante o build, os nomes e os tipos das três tabelas ouro e de `prata_rateios`, inclusive quando estão vazias. A ausência de uma coluna impede compilar a consulta; um tipo incompatível deixa tabela, campo, tipo esperado e tipo encontrado em `main_dbt_test__audit.contrato_exportacao` no DuckDB privado da execução.
 
+A unidade e as casas decimais das colunas numéricas exportadas estão em `vars.contrato_unidades` (desde 28/11/2026, decisão do Gabriel depois do ensaio-06): custos em reais com 2 casas (KPI com 4), `ocupacao` por viagem em fração da capacidade com 4 casas, `carga` com até 3 casas e KPIs percentuais de 0 a 100 com 4 casas, sempre com arredondamento meio-par ([`macros/meio_par.sql`](projeto/macros/meio_par.sql)). O teste protegido `contrato_unidades.sql` cobra duas coisas, em DuckDB e em SQLite:
+- **casas**: o valor gravado não pode ter mais casas que o contrato (`1948.0599999999997` falha);
+- **unidade por relação entre colunas**, sem valores esperados: `ocupacao ≈ carga / capacidade`; `custo_frete_rateado × 100` igual aos centavos de `prata_rateios`; `custo_frete_total` igual à soma dos pedidos elegíveis a custo; os KPIs batem com o detalhe (reais por entrega elegível, porcentagem de OTIF e de ocupação). A tolerância é de meia unidade da última casa.
+
+Uma falha deixa tabela, campo, regra e um exemplo em `main_dbt_test__audit.contrato_unidades`. O texto do contrato chega ao planejamento e ao executor por [`contrato_saida.py`](../korda_execution/contrato_saida.py).
+
 O teste `integridade_fontes` vincula o CT-e autorizado ao pedido diretamente na bronze e considera o cancelamento homologado. O teste `rastreabilidade_cte` verifica o modelo produzido contra a NF-e, o XML e o pedido de origem. Uma chave inventada ou trocada pelo modelo entra no ciclo de correção; uma NF-e realmente ausente no ERP exige revisão dos dados.
 
 ## Prata e documentação para a entrega

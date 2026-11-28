@@ -5,7 +5,9 @@ Lido por código, para não divergir do que é cobrado:
   colunas que esses testes selecionam, colunas usadas pelo apelido do modelo (ex.: `p.sha256`
   numa junção) e fontes em `source(..., '...')`;
 - `vars.contrato_exportacao` do `dbt_project.yml`: colunas, na ordem, que o `exportar.py`
-  e o teste `contrato_exportacao` exigem de cada modelo exportado.
+  e o teste `contrato_exportacao` exigem de cada modelo exportado;
+- `vars.contrato_unidades`: unidade e casas decimais das colunas numéricas, cobradas pelo
+  teste `contrato_unidades` (opcional: um projeto sem ela não tem essa cobrança).
 """
 
 from __future__ import annotations
@@ -45,6 +47,28 @@ def _do_dbt_project(caminho: Path, modelos: dict[str, list[str]]) -> None:
         _juntar(modelos, modelo, list(colunas))
 
 
+def unidades_saida(projeto: Path = PROJETO) -> dict:
+    """{modelo: {coluna: {"unidade": str, "casas": int}}} de vars.contrato_unidades, ou {} se não houver."""
+    projeto_yml = yaml.safe_load((projeto / "dbt_project.yml").read_text(encoding="utf-8")) or {}
+    unidades = (projeto_yml.get("vars") or {}).get("contrato_unidades") or {}
+    if not isinstance(unidades, dict):
+        raise ValueError("vars.contrato_unidades deve mapear modelo → coluna → {unidade, casas}")
+    return unidades
+
+
+def texto_unidades(projeto: Path = PROJETO) -> list[str]:
+    """Linhas com a unidade e as casas de cada coluna, para os prompts (vazio sem o contrato)."""
+    unidades = unidades_saida(projeto)
+    if not unidades:
+        return []
+    linhas = ["Unidades e casas decimais (cobradas pelo teste protegido contrato_unidades; arredonde meio-par "
+              "com macros/meio_par.sql e grave o valor já arredondado):"]
+    for modelo, colunas in unidades.items():
+        linhas += [f"- {modelo}.{coluna}: {regra['unidade']}; no máximo {regra['casas']} casas"
+                   for coluna, regra in colunas.items()]
+    return linhas
+
+
 def contrato_saida(projeto: Path = PROJETO) -> dict:
     """{"modelos": {nome: [colunas]}, "fontes": [nomes]}, em ordem de aparição."""
     modelos: dict[str, list[str]] = {}
@@ -70,4 +94,5 @@ def texto_contrato(projeto: Path = PROJETO) -> str:
               "Modelos obrigatórios e colunas exigidas:"]
     linhas += [f"- {modelo}: {', '.join(colunas) or '(colunas livres)'}" for modelo, colunas in c["modelos"].items()]
     linhas.append(f"Fontes bronze já carregadas (não crie nem altere): {', '.join(c['fontes'])}")
+    linhas += texto_unidades(projeto)
     return "\n".join(linhas)

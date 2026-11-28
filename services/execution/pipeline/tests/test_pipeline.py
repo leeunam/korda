@@ -21,6 +21,8 @@ sys.path.insert(0, str(PROJETO))
 sys.path.insert(0, str(REPO / "infra/sandbox"))
 sys.path.insert(0, str(REPO / "services/execution/referencia"))
 
+import yaml
+
 from exportar import contrato_exportacao, exportar
 from ingerir import Landing, REGRAS_SUPORTADAS, documentos, ingerir, validar_regras
 
@@ -76,12 +78,15 @@ def fontes(raiz):
     escrever(raiz, "cte/a-evento-sem-vinculo.xml", evento("A", "136"))
 
 
+VARS_DBT = yaml.safe_load((PROJETO / "dbt_project.yml").read_text(encoding="utf-8"))["vars"]
+
+
 def renderizar(arquivo, adaptador="sqlite"):
     env = Environment(undefined=StrictUndefined)
     meio_par = env.from_string((PROJETO / "macros/meio_par.sql").read_text()).module.meio_par
     return env.from_string(arquivo.read_text()).render(
         ref=lambda nome: nome, source=lambda fonte, nome: nome, meio_par=meio_par,
-        target={"type": adaptador}, var={"contrato_exportacao": contrato_exportacao()}.__getitem__,
+        target={"type": adaptador}, var=VARS_DBT.__getitem__,
         config=lambda **kwargs: "")
 
 
@@ -342,6 +347,31 @@ class TestPipeline(unittest.TestCase):
         self.assertEqual(origem, ("erp/erp_pedidos.csv", 3, "tms/tms_entregas.csv", 3))
         self.assertEqual(self.conn.execute("select count(distinct arquivo) from bronze_documentos "
                                            "where chave_cte = 'A'").fetchone(), (3,))
+
+    @unittest.skipUnless(Environment is not None and sqlite3.sqlite_version_info >= (3, 44),
+                         "ensaio SQL complementar requer Jinja2 e SQLite 3.44+")
+    def test_contrato_unidades_recusa_porcentagem_centavos_e_casas_a_mais(self):
+        # Os erros do ensaio-06 (ocupação em %, custo sem arredondar) e do ensaio-05 (custo em centavos).
+        ingerir(self.conn, self.materializar(), REGRAS_SUPORTADAS)
+        construir_modelos(self.conn)
+        teste = renderizar(PROJETO / "tests/contrato_unidades.sql")
+        self.assertEqual(self.conn.execute(teste).fetchall(), [])
+        erros = {
+            "ocupacao em porcentagem": ("update ouro_por_viagem set ocupacao = ocupacao * 100",
+                                        {("ouro_por_viagem", "ocupacao")}),
+            "custo sem arredondar": ("update ouro_por_viagem set custo_frete_total = custo_frete_total + 1e-9 "
+                                     "where viagem_id = 'v1'", {("ouro_por_viagem", "custo_frete_total")}),
+            "custo em centavos": ("update ouro_por_pedido set custo_frete_rateado = custo_frete_rateado * 100",
+                                  {("ouro_por_pedido", "custo_frete_rateado")}),
+            "kpi em fração": ("update ouro_kpis set otif_pct = otif_pct / 100", {("ouro_kpis", "otif_pct")}),
+        }
+        for nome, (sql, esperado) in erros.items():
+            with self.subTest(nome):
+                self.conn.execute("savepoint antes")
+                self.conn.execute(sql)
+                falhas = {(t, c) for t, c, *_ in self.conn.execute(teste).fetchall()}
+                self.assertTrue(esperado <= falhas, falhas)
+                self.conn.execute("rollback to antes")
 
     @unittest.skipUnless(Environment is not None and sqlite3.sqlite_version_info >= (3, 44),
                          "ensaio SQL complementar requer Jinja2 e SQLite 3.44+")
