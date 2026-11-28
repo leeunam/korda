@@ -48,3 +48,14 @@ SELECT * FROM `korda-demo-123456.korda_logistica.korda_publicacoes` ORDER BY pub
 Depois de uma promoção, **Montar dashboard no Looker Studio** (em **Publicado no BigQuery**) abre um relatório novo, em edição, já ligado às views `kpis`, `por_pedido` e `por_viagem` pela [Linking API](https://developers.google.com/looker-studio/integrate/linking-api). Salve o relatório uma vez. As próximas promoções reapontam as views, e o relatório passa a mostrar a nova execução. Para ver a mudança na hora, use **Atualizar dados** no relatório, ou reduza a atualização da fonte de dados para alguns minutos.
 
 Ligue o relatório sempre às **views**, nunca às tabelas `__run_<id>`. Os campos de `por_pedido` e `por_viagem` são os do contrato de exportação em `pipeline/projeto/dbt_project.yml` (por exemplo `custo_frete_rateado`, `otif`, `no_prazo`, `completo`, `ocupacao`, `custo_por_entrega`). Eles só existem nos resultados de uma execução real do worker. O OTIF exige pontualidade **e** completude, então não o reconstrua só com `no_prazo`.
+
+### Dashboard automático a partir de um modelo
+
+O Looker Studio não tem API para criar gráficos. O dashboard é montado **uma vez** e vira modelo:
+
+1. Pelo link do painel, monte o relatório sobre as views `kpis`, `por_pedido` e `por_viagem`, nessa ordem de fontes (`ds0`, `ds1`, `ds2`), e salve.
+2. Em **Compartilhar**, permita a visualização por quem tem o link, para que outras pessoas possam copiá-lo.
+3. Copie o ID da URL do relatório (`lookerstudio.google.com/reporting/<ID>/…`) e inicie o operador com `KORDA_LOOKER_MODELO=<ID>`.
+
+A partir daí, cada publicação oferece **Abrir dashboard no Looker Studio**, que copia o modelo pronto e troca as fontes pelas views do dataset configurado. Para conferir quais fontes foram trocadas, acrescente `&c.explain=true` ao link.
+

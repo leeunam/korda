@@ -27,6 +27,7 @@ from .artefatos import _diretorio
 PROJETO_GCP = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]")
 DATASET = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,1023}")
 LOCAL = re.compile(r"[A-Za-z0-9-]{2,32}")
+RELATORIO_LOOKER = re.compile(r"[A-Za-z0-9_-]{10,80}")
 TABELA = re.compile(r"[a-z][a-z0-9_]{0,63}")
 LIMITE_ARQUIVO = 64 * 1024**2
 KPIS = ("custo_frete_por_entrega", "otif_pct", "ocupacao_pct")
@@ -44,6 +45,8 @@ class ConfigBigQuery:
     projeto: str
     dataset: str
     local: str = "US"
+    # Relatório modelo do Looker Studio (ID da URL). Com ele, o link copia o dashboard pronto.
+    modelo_looker: str | None = None
 
     @classmethod
     def de_ambiente(cls, env) -> "ConfigBigQuery | None":
@@ -58,16 +61,22 @@ class ConfigBigQuery:
             raise ValueError("KORDA_BQ_DATASET deve ser o nome do dataset (letras, números e _)")
         if not LOCAL.fullmatch(local):
             raise ValueError("KORDA_BQ_LOCAL inválido (ex.: US, EU, southamerica-east1)")
-        return cls(projeto, dataset, local)
+        modelo = env.get("KORDA_LOOKER_MODELO", "").strip() or None
+        if modelo is not None and not RELATORIO_LOOKER.fullmatch(modelo):
+            raise ValueError("KORDA_LOOKER_MODELO deve ser o ID do relatório (o trecho depois de /reporting/ na URL)")
+        return cls(projeto, dataset, local, modelo)
 
     def resumo(self) -> dict:
         return {"tipo": "bigquery", "projeto": self.projeto, "dataset": self.dataset, "local": self.local,
                 "console": f"https://console.cloud.google.com/bigquery?project={self.projeto}&ws=!1m4!1m3!3m2!1s{self.projeto}!2s{self.dataset}",
-                "looker": self.link_looker()}
+                "looker": self.link_looker(), "looker_modelo": self.modelo_looker is not None}
 
     def link_looker(self) -> str:
         """Linking API do Looker Studio: abre um relatório novo, em edição, já ligado às views."""
         parametros = {"c.mode": "edit", "r.reportName": "Korda · Logística (dados sintéticos)"}
+        if self.modelo_looker:
+            # Copia o modelo e troca as fontes ds0/ds1/ds2 pelas views deste dataset.
+            parametros = {"c.reportId": self.modelo_looker, **parametros}
         for alias, view in FONTES_LOOKER.items():
             parametros.update({
                 f"ds.{alias}.connector": "bigQuery", f"ds.{alias}.type": "TABLE",

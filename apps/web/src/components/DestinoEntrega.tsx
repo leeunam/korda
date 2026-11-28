@@ -26,9 +26,11 @@ export function PublicacaoBigQuery({ publicacao }: { publicacao: Publicacao }) {
       <div key={t}><dt className="op-hash">{t}</dt><dd>{numero.format(n)} linha(s)</dd></div>)}</dl></div>
     {publicacao.looker && <div className="op-files">
       <a href={publicacao.looker} target="_blank" rel="noreferrer" data-testid="looker">
-        <ChartBarIcon aria-hidden />Montar dashboard no Looker Studio<ArrowTopRightOnSquareIcon aria-hidden /></a>
-      <p className="op-muted"><small>Abre um relatório novo, ligado às views <span className="op-hash">kpis</span>,
-        {" "}<span className="op-hash">por_pedido</span> e <span className="op-hash">por_viagem</span>. Salve-o uma vez; as próximas promoções atualizam os dados.</small></p>
+        <ChartBarIcon aria-hidden />{publicacao.looker_modelo ? "Abrir dashboard no Looker Studio" : "Montar dashboard no Looker Studio"}
+        <ArrowTopRightOnSquareIcon aria-hidden /></a>
+      <p className="op-muted"><small>{publicacao.looker_modelo
+        ? "Copia o dashboard modelo da Korda já ligado às views deste dataset."
+        : "Abre um relatório novo, ligado às views kpis, por_pedido e por_viagem."} Salve-o uma vez; as próximas promoções atualizam os dados.</small></p>
     </div>}
   </div>;
 }

@@ -116,6 +116,20 @@ class TestDestinoBigQuery(BaseOperador):
         self.assertEqual({q[f"ds.ds{i}.datasetId"] for i in range(3)}, {"korda_logistica"})
         self.assertTrue(all(q[f"ds.ds{i}.connector"] == "bigQuery" and q[f"ds.ds{i}.type"] == "TABLE" for i in range(3)))
 
+    def test_modelo_do_looker_copia_o_relatorio_pronto(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        env = {"KORDA_BQ_PROJETO": "korda-demo-123", "KORDA_BQ_DATASET": "korda_logistica",
+               "KORDA_LOOKER_MODELO": "1a2b3c4d-5e6f-7a8b-9c0d-112233445566"}
+        cfg = ConfigBigQuery.de_ambiente(env)
+        q = parse_qs(urlsplit(cfg.link_looker()).query)
+        self.assertEqual(q["c.reportId"], ["1a2b3c4d-5e6f-7a8b-9c0d-112233445566"])
+        self.assertEqual(q["ds.ds0.tableId"], ["kpis"])
+        self.assertTrue(cfg.resumo()["looker_modelo"])
+        self.assertNotIn("c.reportId", parse_qs(urlsplit(CFG.link_looker()).query))
+        with self.assertRaises(ValueError):
+            ConfigBigQuery.de_ambiente({**env, "KORDA_LOOKER_MODELO": "https://x/y"})
+
     def test_configuracao_do_ambiente(self):
         self.assertIsNone(ConfigBigQuery.de_ambiente({}))
         cfg = ConfigBigQuery.de_ambiente({"KORDA_BQ_PROJETO": "korda-demo-123", "KORDA_BQ_DATASET": "korda_logistica"})
