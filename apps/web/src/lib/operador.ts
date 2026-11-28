@@ -14,6 +14,8 @@ export type Plano = {
   rules: Record<string, Regra>; gaps: Lacuna[];
   /** Plano de construção escrito pela IA (planejar); entra na versão coberta pela aprovação 1. */
   construction?: Construcao | null;
+  /** Onde a promoção escreve: a pasta local e, se configurado no operador, o BigQuery. */
+  destination_target?: Alvo;
   planning?: Planejamento | null;
 };
 export type Construcao = { document: string; model?: string; synthetic?: boolean };
@@ -35,7 +37,10 @@ export type Execucao = {
   kpis: Record<string, number | null> | null;
   avaliacao: { aprovado: boolean; classe: string; divergencias: number; comparados?: Record<string, number> } | null;
   arquivos: string[];
+  publicacao?: Publicacao | null;
 };
+export type Alvo = { tipo: "pasta" | "bigquery"; nome: string; projeto?: string; dataset?: string; local?: string; console?: string; looker?: string; looker_modelo?: boolean };
+export type Publicacao = Alvo & { run_id: string; plan_version: string; publicado_em: string; tabelas: Record<string, number> };
 export type Projeto = { project_id: string; source: Fonte | null; plan: Plano | null; run: Execucao | null; harness?: Harness };
 
 export const nomeMetrica: Record<string, string> = {

@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from .aprovacoes import ErroAprovacao
+from .destino_bigquery import ConfigBigQuery, ErroPublicacao
 from .harness.config import ConfigHarness, ErroConfiguracao
 from .operador import ARQUIVOS, MAX_CONTEXTO, ErroOperador, FonteEntrevista, Operador, _arquivo
 
@@ -136,14 +137,31 @@ def main():
         cfg = ConfigHarness.de_ambiente(env)
     except ErroConfiguracao as exc:
         raise SystemExit(f"Configuração do harness: {exc}") from None
+    destino = env.get("KORDA_OPERADOR_DESTINO", "painel-demo")
+    try:
+        bigquery = ConfigBigQuery.de_ambiente(env)
+    except ValueError as exc:
+        raise SystemExit(f"Configuração do BigQuery: {exc}") from None
+    cliente_bigquery = None
+    if bigquery is not None:
+        # Falha cedo: credencial, permissão ou dataset errado aparecem ao iniciar, não na promoção.
+        from .destino_bigquery import ClienteBigQuery
+        try:
+            cliente_bigquery = ClienteBigQuery(bigquery)
+            cliente_bigquery.verificar_dataset(f"{bigquery.projeto}.{bigquery.dataset}")
+        except ErroPublicacao as exc:
+            raise SystemExit(f"BigQuery: {exc}") from None
+        except Exception as exc:
+            raise SystemExit(f"BigQuery: não foi possível acessar o projeto ({type(exc).__name__}: {str(exc)[:300]})") from None
+        print(f"Promoções do destino {destino} também publicam em BigQuery {bigquery.projeto}.{bigquery.dataset}", flush=True)
     proposta = None
     if arquivo := env.get("KORDA_OPERADOR_PROPOSTA_N1"):
         caminho = Path(arquivo)
         proposta = json.loads(_arquivo(caminho.parent, caminho.name, MAX_CONTEXTO))
     op = Operador(projeto, raiz=env.get("KORDA_OPERADOR_RAIZ", repo / "runs/operador"),
                   fontes=env.get("KORDA_OPERADOR_FONTES", repo / "data/synthetic/output/01_demo"),
-                  destino=env.get("KORDA_OPERADOR_DESTINO", "painel-demo"), fonte=fonte, proposta=proposta,
-                  cfg=cfg)
+                  destino=destino, fonte=fonte, proposta=proposta,
+                  cfg=cfg, bigquery=bigquery, cliente_bigquery=cliente_bigquery)
     try:
         with ThreadingHTTPServer(("127.0.0.1", porta), Handler) as servidor:
             servidor.operador, servidor.token = op, token.encode()
