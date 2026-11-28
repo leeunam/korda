@@ -1,0 +1,48 @@
+# Publicar a entrega no BigQuery
+
+Com o BigQuery configurado no operador, a promoção (depois da aprovação 2) grava o pacote na pasta local, como antes, **e** publica os resultados num dataset do BigQuery. Os dados continuam sintéticos: não publique dados pessoais reais.
+
+## Como funciona
+
+- O plano continua com um destino por nome (`KORDA_OPERADOR_DESTINO`). Quando `KORDA_BQ_PROJETO` está definido, esse destino também publica no BigQuery. O painel mostra o projeto e o dataset antes da aprovação 2. [Publicador](../services/execution/korda_execution/destino_bigquery.py)
+- A publicação roda no host do operador, sem IA e fora da sandbox. Só sobem os bytes selados no `manifesto.json` do pacote.
+- Cada execução cria tabelas próprias (`por_pedido__run_<id>`, `por_viagem__run_<id>`, `kpis__run_<id>` e as `prata_*`). Depois de conferir as linhas de todas, as views estáveis `por_pedido`, `por_viagem`, `kpis` e `prata_*` passam a apontar para esta execução. Voltar uma versão é reapontar as views.
+- Cada publicação acrescenta uma linha a `korda_publicacoes` (execução, versão do plano, instante e linhas por tabela).
+- Se a carga ou a conferência falhar, a execução não fica promovida e a promoção pode ser repetida. A Korda não sobrescreve uma tabela comum que tenha o nome de uma das views.
+
+## Preparar o GCP (uma vez)
+
+1. Crie ou escolha um projeto em [console.cloud.google.com](https://console.cloud.google.com) e anote o **ID do projeto** (por exemplo `korda-demo-123456`). O sandbox gratuito do BigQuery funciona; nele as tabelas expiram em 60 dias.
+2. Ative a API: **APIs e serviços → Ativar APIs → BigQuery API**.
+3. No **BigQuery Studio**, crie o dataset `korda_logistica` (menu ⋮ do projeto → **Criar conjunto de dados**). Escolha a região uma vez, por exemplo `US` ou `southamerica-east1`; ela não muda depois.
+4. Credencial do operador. Escolha uma opção:
+   - **Conta de serviço (recomendada).** Em **IAM → Contas de serviço**, crie `korda-operador`. No dataset (**Compartilhamento → Permissões**), dê a ela **Editor de dados do BigQuery**. No projeto (**IAM**), dê **Usuário de jobs do BigQuery**. Gere uma chave JSON e guarde-a **fora do repositório**, por exemplo em `~/.config/korda/bq-operador.json`, com `chmod 600`. Se a política da organização bloquear chaves, use a outra opção.
+   - **Sua conta Google (mais simples para ensaio).** Instale o `gcloud` e rode `gcloud auth application-default login`.
+
+## Iniciar o operador com o BigQuery
+
+Na raiz do repositório:
+
+```bash
+.venv/bin/pip install -r requirements-bigquery.txt
+
+export KORDA_BQ_PROJETO=korda-demo-123456   # ID do projeto
+export KORDA_BQ_DATASET=korda_logistica
+export KORDA_BQ_LOCAL=US                     # a região do dataset
+export GOOGLE_APPLICATION_CREDENTIALS=~/.config/korda/bq-operador.json   # só com conta de serviço
+```
+
+Inicie o operador como em [Da entrevista à entrega no painel local](entrevista-planejamento-painel.md). Ao iniciar, ele confere o acesso ao dataset e informa: `Promoções do destino … também publicam em BigQuery …`. Credencial, permissão ou dataset errado interrompem a inicialização com a causa.
+
+No painel, a aprovação 2 mostra **Onde a entrega será publicada**. Depois de **Promover entrega**, o painel mostra as tabelas, as linhas conferidas e o link **Abrir dataset**.
+
+## Conferir no BigQuery
+
+```sql
+SELECT * FROM `korda-demo-123456.korda_logistica.kpis`;
+SELECT * FROM `korda-demo-123456.korda_logistica.korda_publicacoes` ORDER BY publicado_em DESC;
+```
+
+## Looker Studio
+
+Ligue o relatório às **views** (`kpis`, `por_pedido`, `por_viagem`), nunca às tabelas `__run_<id>`. Assim, cada nova promoção atualiza o dashboard sem editar a fonte.
