@@ -43,6 +43,18 @@ O ambiente sobe com todos os dias **menos o último** (`dias_para_replay=1`; ou 
 
 **Mudança de esquema:** regra genérica, sem nada específico de empresa. A partir do último dia, o campo da data realizada de `entregas` sai como `<nome>_v2` (por exemplo, `dt_baixa_v2` ou `DATA_ENTR_v2`) em todos os registros, como numa nova versão da API. O dia e o novo nome são configuráveis (`--mudanca`, `--renomear`), e a mudança pode ser desligada.
 
+### Eventos para a manutenção (replay)
+
+Também genéricos e sintéticos, para demonstrar a manutenção da infra depois da entrega:
+
+| Evento | Como pedir | O que acontece |
+| --- | --- | --- |
+| Coluna renomeada | `mudanca` + `renomear` (`subir --renomear <nome>`) | igual à mudança de esquema acima, com o nome escolhido |
+| Fonte atrasada | `avancar(atrasar={"tms"})` (`avancar --atrasar tms`; vale `erp`, `cte`, `tms`) | o relógio do replay avança, mas o sistema indicado fica no dia anterior; no próximo `avancar()` sem atraso ele alcança o relógio |
+| Fonte nova | `nova_tabela="ultimo"` ou uma data (`subir --nova-tabela ultimo`) | a partir do dia, o ERP ganha a tabela `erp_ocorrencias` (`cd_ocorr`, chave do pedido, `tp_ocorr` ∈ avaria/devolucao_parcial/recusa, `dt_ocorr`), uma a cada 7 pedidos emitidos desde o dia. A tabela só é criada (com `SELECT` para o usuário de leitura) quando o dia chega |
+
+`estado/estado.json` guarda `dia_atual` (o dia que o TMS serve), `relogio` (último dia liberado) e `sistemas` (dia de cada sistema). `erp_ocorrencias` não existe nas fontes geradas nem no gabarito: é um evento do replay, fora do plano aprovado de propósito.
+
 ### Comportamentos da API ([`tms_api.py`](korda_simulados/tms_api.py))
 
 | Comportamento | Detalhe |
@@ -64,6 +76,7 @@ docker pull postgres:17.6-alpine
 cd infra/sistemas-simulados
 python3 -m korda_simulados.controle subir --empresa 01_demo    # imprime id, rede e caminho das credenciais
 python3 -m korda_simulados.controle avancar --id <id>          # chega o dia N+1
+python3 -m korda_simulados.controle avancar --id <id> --atrasar tms   # dia N+1 com o TMS atrasado
 python3 -m korda_simulados.controle destruir --id <id>
 ```
 

@@ -155,6 +155,56 @@ class TestAmbiente02Variacao(_BaseAmbiente, unittest.TestCase):
 
 
 @unittest.skipUnless(_PRONTO, "imagens do ambiente simulado indisponíveis")
+class TestManutencaoReplay(unittest.TestCase):
+    """Eventos do "dia seguinte" para a manutenção: fonte nova no ERP e TMS atrasado (02, rápida)."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not (SAIDA / "02_variacao" / "cte").is_dir():
+            if EXIGIR:
+                raise RuntimeError("fontes de 02_variacao não geradas")
+            raise unittest.SkipTest("fontes de 02_variacao não geradas")
+        cls.tmp = Path(tempfile.mkdtemp(prefix="korda-sim-manut-"))
+        cls.amb = AmbienteSimulado("02_variacao", raiz_runs=cls.tmp, mudanca=None, nova_tabela="ultimo",
+                                   dias_para_replay=2).subir()
+        cls.cred = cls.amb.credenciais
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.amb.destruir()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    psql = _BaseAmbiente.psql
+    cliente = _BaseAmbiente.cliente
+
+    def tabelas_erp(self):
+        return self.psql("select table_name from information_schema.tables where table_schema='public' "
+                         "order by 1")[1].split()
+
+    def test_atraso_segura_o_tms_e_a_fonte_nova_so_aparece_no_dia(self):
+        dias = self.amb.catalogo["dias"]
+        self.assertNotIn("erp_ocorrencias", self.tabelas_erp())
+        entregas_antes = self.cliente()["recursos"]["entregas"]["n"]
+
+        self.assertEqual(self.amb.avancar(atrasar={"tms"}), dias[-2])  # TMS atrasado
+        self.assertEqual(self.amb.dia_sistema, {"erp": dias[-2], "cte": dias[-2], "tms": dias[-3]})
+        self.assertEqual(self.cliente()["recursos"]["entregas"]["n"], entregas_antes)
+        self.assertTrue((self.amb.dir_entrega / "cte" / dias[-2]).is_dir()
+                        or not self.amb.catalogo["contagens"]["cte"].get(dias[-2]))
+        estado = json.loads((self.amb.dir_estado / "estado.json").read_text())
+        self.assertEqual((estado["dia_atual"], estado["relogio"]), (dias[-3], dias[-2]))
+
+        self.assertEqual(self.amb.avancar(), dias[-1])  # o TMS alcança, e a fonte nova chega
+        self.assertEqual(set(self.amb.dia_sistema.values()), {dias[-1]})
+        t = self.amb.catalogo["contagens"]["tms"]["tms_entregas"]
+        self.assertEqual(self.cliente()["recursos"]["entregas"]["n"],
+                         entregas_antes + t.get(dias[-2], 0) + t.get(dias[-1], 0))
+        self.assertIn("erp_ocorrencias", self.tabelas_erp())
+        n = int(self.psql('select count(*) from "erp_ocorrencias"')[1])
+        self.assertEqual(n, self.amb.catalogo["contagens"]["erp"]["erp_ocorrencias"].get(dias[-1], 0))
+
+
+@unittest.skipUnless(_PRONTO, "imagens do ambiente simulado indisponíveis")
 class TestGuardas(unittest.TestCase):
     def test_03_reservada_exige_permissao_explicita(self):
         with self.assertRaises(ErroSimulado):

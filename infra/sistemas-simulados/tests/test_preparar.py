@@ -74,6 +74,33 @@ class TestPreparar(unittest.TestCase):
         self.assertNotIn("segredo", json.dumps(self.cat))
         self.assertFalse(any("_gerador" in p.as_posix() for p in self.saida.rglob("*")))
 
+    def test_sem_fonte_nova_por_padrao(self):
+        self.assertIsNone(self.cat["tabela_nova"])
+        self.assertNotIn("erp_ocorrencias", self.cat["erp"])
+
+    def test_fonte_nova_so_a_partir_do_dia(self):
+        cat = preparar(self.fontes, self.yaml, self.tmp / "nova", mudanca=None, nova_tabela="2026-09-02")
+        self.assertEqual(cat["tabela_nova"], {"sistema": "erp", "tabela": "erp_ocorrencias", "a_partir_de": "2026-09-02"})
+        info = cat["erp"]["erp_ocorrencias"]
+        self.assertEqual(info["colunas"], [["cd_ocorr", "integer"], ["cd_ped", "integer"],
+                                           ["tp_ocorr", "text"], ["dt_ocorr", "date"]])
+        self.assertEqual(info["a_partir_de"], "2026-09-02")  # o controle só cria a tabela nesse dia
+        dias = self.tmp / "nova" / "dias"
+        self.assertFalse((dias / "2026-09-01" / "erp" / "erp_ocorrencias.csv").exists())
+        with (dias / "2026-09-02" / "erp" / "erp_ocorrencias.csv").open() as f:
+            self.assertEqual(list(csv.reader(f)), [["cd_ocorr", "cd_ped", "tp_ocorr", "dt_ocorr"],
+                                                   ["110", "11", "recusa", "2026-09-02"]])
+        self.assertEqual(cat["contagens"]["erp"]["erp_ocorrencias"], {"2026-09-02": 1})
+        self.assertIsNone(cat["mudanca_esquema"])
+
+    def test_fonte_nova_fora_do_periodo_e_recusada(self):
+        with self.assertRaises(ErroEsquema):
+            preparar(self.fontes, self.yaml, self.tmp / "fora", nova_tabela="2027-01-01")
+
+    def test_renomear_escolhe_o_novo_nome(self):
+        cat = preparar(self.fontes, self.yaml, self.tmp / "ren", renomear="data_entrega_real")
+        self.assertEqual(cat["mudanca_esquema"]["novo_nome"], "data_entrega_real")
+
     def test_coluna_fora_do_yaml_e_recusada(self):
         (self.fontes / "tms" / "tms_veiculos.csv").write_text("id_veic;cor\nV01;azul\n")
         with self.assertRaises(ErroEsquema):
