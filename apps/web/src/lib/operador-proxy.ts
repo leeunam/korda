@@ -1,5 +1,5 @@
 const IDs = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-const ACOES = new Set(["importar", "decidir-plano", "executar", "decidir-entrega", "promover"]);
+const ACOES = new Set(["importar", "planejar", "decidir-plano", "executar", "decidir-entrega", "promover"]);
 const ARQUIVOS = new Set(["pacote.zip", "kpis.json", "por_pedido.csv", "por_viagem.csv"]);
 const LOCAIS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
@@ -18,7 +18,9 @@ function alvo(metodo: string, rota: string[], busca: URLSearchParams) {
   } else if (busca.size > 0) return null;
   const download = metodo === "GET" && acao === "runs" && IDs.test(run ?? "") &&
     arquivos === "arquivos" && ARQUIVOS.has(nome) && rota.length === 6;
-  if (!consulta && !download && !(metodo === "GET" && rota.length === 2) &&
+  // Atividade do harness (eventos e medição) da execução: somente leitura.
+  const atividade = metodo === "GET" && acao === "runs" && IDs.test(run ?? "") && arquivos === "eventos" && rota.length === 5;
+  if (!consulta && !download && !atividade && !(metodo === "GET" && rota.length === 2) &&
       !(metodo === "POST" && rota.length === 3 && ACOES.has(acao))) return null;
   return { caminho: "/v1/" + rota.join("/") + (busca.size ? "?" + busca.toString() : ""), arquivo: download ? nome : null };
 }

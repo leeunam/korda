@@ -22,8 +22,9 @@ from services.planning import korda_planning as planejamento
 
 from .aprovacoes import ErroAprovacao, Registro, _evento, _invalidar, _json, _resumo_run as consultar_run
 from .artefatos import LIMITES, _diretorio, entregar, zip_entrega
-from .harness.config import ConfigHarness
-from .worker import executar
+from .harness.config import ConfigHarness, ErroConfiguracao
+from .planejamento import planejar as planejar_construcao
+from .worker import FalhaExecucao, executar
 
 # O pacote.zip é montado na hora a partir da pasta promovida (entrega.py), depois de conferido.
 PACOTE = "pacote.zip"
@@ -33,6 +34,13 @@ MAX_CONTEXTO = 4 * 1024**2
 ID_PROJETO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 HASH = re.compile(r"[a-f0-9]{64}")
 KPIS = ("custo_frete_por_entrega", "otif_pct", "ocupacao_pct")
+# Atividade do harness exibida no painel: só o final do eventos.jsonl e campos curtos.
+LIMITE_EVENTOS = 1024**2
+MAX_EVENTOS = 400
+CAMPOS_MEDICAO = ("executor", "modelo", "synthetic", "chamadas", "tentativas", "turnos", "tokens_entrada",
+                  "tokens_saida", "custo_usd", "custo_centavos", "custo_completo", "orcamento_usd", "duracao_s")
+# Executores que exigem o plano de construção (planejar) antes da aprovação 1.
+COM_CONSTRUCAO = ("chat", "falso")
 
 
 class ErroOperador(ValueError):
@@ -111,18 +119,69 @@ CREATE TABLE IF NOT EXISTS operador_execucoes (
     run_id TEXT PRIMARY KEY, plano_id INTEGER NOT NULL REFERENCES planos(id), anterior TEXT NOT NULL,
     situacao TEXT NOT NULL, UNIQUE(plano_id, anterior)
 );
+CREATE TABLE IF NOT EXISTS operador_planejamentos (
+    plano_id INTEGER PRIMARY KEY REFERENCES planos(id), situacao TEXT NOT NULL, resultado TEXT NOT NULL,
+    plano_gerado INTEGER REFERENCES planos(id)
+);
 """
+
+
+def _compacto(dados):
+    """Campos curtos e escalares dos eventos; perfis, diagnósticos longos e objetos ficam no arquivo."""
+    saida = {}
+    for chave, valor in (dados.items() if isinstance(dados, dict) else ()):
+        if isinstance(valor, bool) or valor is None or type(valor) is int:
+            saida[chave] = valor
+        elif type(valor) is float and math.isfinite(valor):
+            saida[chave] = valor
+        elif isinstance(valor, str):
+            saida[chave] = valor[:300]
+        elif isinstance(valor, list) and len(valor) <= 20 and all(isinstance(v, str) for v in valor):
+            saida[chave] = [v[:200] for v in valor]
+    return saida
+
+
+def _ler_final(pasta, nome, limite):
+    """Últimos `limite` bytes de um arquivo regular, sem seguir links. Ausente devolve None."""
+    try:
+        with _diretorio(pasta) as pai:
+            fd = os.open(nome, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=pai)
+            with os.fdopen(fd, "rb") as entrada:
+                st = os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+                    raise ErroOperador(409, "O registro de atividade está irregular.")
+                inicio = max(0, st.st_size - limite)
+                entrada.seek(inicio)
+                return entrada.read(limite), inicio > 0
+    except FileNotFoundError:
+        return None
+
+
+def _medicao(pasta):
+    lido = _ler_final(pasta, "medicao.json", 1024**2)
+    if lido is None or lido[1]:
+        return None
+    try:
+        bruto = json.loads(lido[0])
+    except (ValueError, RecursionError):
+        return None
+    return {k: bruto[k] for k in CAMPOS_MEDICAO if k in bruto} if isinstance(bruto, dict) else None
+
 
 
 class Operador:
     """Um processo operador por raiz. O registro SQLite permanece a autoridade dos dois gates."""
 
-    def __init__(self, projeto, *, raiz, fonte, fontes, destino="painel-demo", proposta=None, executar_run=executar):
+    def __init__(self, projeto, *, raiz, fonte, fontes, destino="painel-demo", proposta=None, executar_run=executar,
+                 cfg=None, planejar=planejar_construcao, cliente_llm=None):
         if not ID_PROJETO.fullmatch(projeto) or not ID_PROJETO.fullmatch(destino):
             raise ValueError("Projeto ou destino local inválido.")
         self.projeto, self.fonte, self.destino = projeto, fonte, destino
         self.raiz, self.fontes = Path(raiz).resolve(), Path(fontes).resolve()
         self.proposta, self.executar_run = proposta, executar_run
+        # A configuração do harness vem do ambiente do processo (main); sem ela, o roteirizado sem LLM.
+        self.cfg = cfg or ConfigHarness.de_ambiente({"KORDA_EXECUTOR": "roteirizado"})
+        self.planejar, self.cliente_llm = planejar, cliente_llm  # cliente_llm: só testes (executor falso)
         self.raiz.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.trava = (self.raiz / "operador.lock").open("a")
         try:
@@ -143,6 +202,9 @@ class Operador:
                     db.execute("UPDATE runs SET state='falhou' WHERE run_id=?", (run,))
                     _evento(db, linha["plano_id"], run, "execucao_interrompida")
                 db.execute("UPDATE operador_execucoes SET situacao='falhou' WHERE run_id=?", (run,))
+            # Um planejamento interrompido não é refeito sozinho: a chamada pode já ter sido cobrada.
+            db.execute("UPDATE operador_planejamentos SET situacao='falhou', resultado=? WHERE situacao='planejando'",
+                       (_json({"erro": "O planejamento foi interrompido pelo reinício do operador."}),))
 
     def fechar(self):
         self.pool.shutdown(wait=True)
@@ -199,6 +261,12 @@ class Operador:
                 atual = db.execute("SELECT * FROM operador_fontes WHERE projeto=?", (self.projeto,)).fetchone()
                 if atual and (revision < atual["revisao"] or (revision == atual["revisao"] and digest != atual["hash"])):
                     raise ErroOperador(409, "A revisão importada seria anterior ou contraditória.")
+                ultimo = db.execute("SELECT id FROM planos WHERE project_id=? ORDER BY id DESC LIMIT 1",
+                                    (self.projeto,)).fetchone()
+                if (atual and revision == atual["revisao"] and atual["plano_id"] and ultimo
+                        and ultimo["id"] == atual["plano_id"]):
+                    # Reimportar a mesma revisão não troca o plano de construção já gerado pelo plano base.
+                    return self.estado()
                 if plano:
                     plano_id = self.registro._registrar_validado(db, plano)["generation"]
                 else:
@@ -272,21 +340,69 @@ class Operador:
             db.execute("BEGIN")
             fonte, linha, fila = self._linhas(db)
             resumo = {"project_id": self.projeto, "source": json.loads(fonte["resumo"]) if fonte else None,
-                      "plan": None, "run": None}
+                      "plan": None, "run": None, "harness": self.harness()}
             if linha:
                 p = json.loads(linha["plano"])
                 resumo["plan"] = {k: p[k] for k in ("plan_version", "context_id", "context_revision", "destination",
                                                       "cost_estimate_brl_cents", "metrics", "rules", "gaps")}
                 resumo["plan"].update(state=linha["decisao"] or p["state"], context_sha256=fonte["hash"],
-                                      ingestion_level=p["ingestion"]["level"])
+                                      ingestion_level=p["ingestion"]["level"], construction=p.get("construction"),
+                                      planning=self._planejamento(db, linha["id"]))
                 if fila:
                     resumo["run"] = self._resumo_run(db, fila, p)
             return resumo
 
-    def _efetuar_run(self, plano, run_id):
+    def harness(self):
+        """Executor configurado no processo do operador; o painel não escolhe o executor nem recebe a chave."""
+        return {"executor": self.cfg.executor, "modelo": self.cfg.modelo if self.cfg.usa_llm else None,
+                "llm_real": self.cfg.usa_llm, "exige_construcao": self.cfg.executor in COM_CONSTRUCAO,
+                "orcamento_usd": self.cfg.orcamento_execucao_usd if self.cfg.usa_llm else None}
+
+    def _planejamento(self, db, plano_id):
+        linha = db.execute("SELECT * FROM operador_planejamentos WHERE plano_id=? OR plano_gerado=? "
+                           "ORDER BY rowid DESC LIMIT 1", (plano_id, plano_id)).fetchone()
+        return {"state": linha["situacao"], **json.loads(linha["resultado"])} if linha else None
+
+    def _concluir_planejamento(self, plano_id, situacao, resultado):
+        with self.registro._escrita() as db:
+            db.execute("UPDATE operador_planejamentos SET situacao=?, resultado=? WHERE plano_id=?",
+                       (situacao, _json(resultado), plano_id))
+
+    def _efetuar_planejamento(self, plano_id, plano):
+        """Uma chamada à API (planejamento.py). Pronto: o plano com a construção substitui o plano base."""
         try:
-            self.executar_run(self.registro, plano, run_id, raiz=self.raiz, fontes=self.fontes,
-                              cfg=ConfigHarness.de_ambiente({"KORDA_EXECUTOR": "roteirizado"}))
+            with closing(self.registro._conectar()) as db:
+                vinculo = db.execute("SELECT * FROM operador_fontes WHERE projeto=?", (self.projeto,)).fetchone()
+            fonte, contexto = self._ver_fonte(vinculo["revisao"])
+            if fonte["sha256"] != vinculo["hash"] or contexto is None:
+                raise ErroOperador(409, "A revisão importada mudou na fonte. Importe-a novamente.")
+            r = self.planejar(plano, contexto, raiz=self.raiz, cfg=self.cfg, cliente_llm=self.cliente_llm)
+        except (FalhaExecucao, ErroOperador, ErroConfiguracao) as exc:
+            return self._concluir_planejamento(plano_id, "falhou", {"erro": str(exc)[:1500]})
+        except Exception:
+            return self._concluir_planejamento(plano_id, "falhou", {"erro": "Falha inesperada no planejamento."})
+        resultado = {"medicao": _medicao(Path(r["pasta"]))}
+        if r["estado"] != "pronto":
+            perguntas = [p for p in r.get("perguntas") or [] if isinstance(p, dict)][:50]
+            return self._concluir_planejamento(plano_id, "perguntas", {**resultado, "perguntas": perguntas})
+        with self.mutex, self.registro._escrita() as db:
+            vinculo = db.execute("SELECT * FROM operador_fontes WHERE projeto=?", (self.projeto,)).fetchone()
+            ultimo = db.execute("SELECT id, decisao FROM planos WHERE project_id=? ORDER BY id DESC LIMIT 1",
+                                (self.projeto,)).fetchone()
+            if not vinculo or vinculo["plano_id"] != plano_id or ultimo["id"] != plano_id or ultimo["decisao"]:
+                situacao, gerado = "falhou", None
+                resultado["erro"] = "O plano base mudou durante o planejamento. Gere a construção novamente."
+            else:
+                situacao = "pronto"
+                gerado = self.registro._registrar_validado(db, r["plano"])["generation"]
+                db.execute("UPDATE operador_fontes SET plano_id=? WHERE projeto=?", (gerado, self.projeto))
+            db.execute("UPDATE operador_planejamentos SET situacao=?, resultado=?, plano_gerado=? WHERE plano_id=?",
+                       (situacao, _json(resultado), gerado, plano_id))
+
+    def _efetuar_run(self, plano, run_id):
+        extra = {"cliente_llm": self.cliente_llm} if self.cliente_llm is not None else {}
+        try:
+            self.executar_run(self.registro, plano, run_id, raiz=self.raiz, fontes=self.fontes, cfg=self.cfg, **extra)
         except Exception:
             with self.registro._escrita() as db:
                 linha = db.execute("SELECT state,plano_id FROM runs WHERE run_id=?", (run_id,)).fetchone()
@@ -303,6 +419,7 @@ class Operador:
             raise ErroOperador(400, "Envie um objeto JSON.")
         campos = {"importar": {"revision", "context_sha256"}, "decidir-plano": {"plan_version", "aprovar", "pessoa"},
                   "executar": {"plan_version"}, "decidir-entrega": {"plan_version", "run_id", "aprovar", "pessoa"},
+                  "planejar": {"plan_version"},
                   "promover": {"plan_version", "run_id"}}
         exigidos = campos.get(nome)
         if exigidos is None:
@@ -320,11 +437,30 @@ class Operador:
                 raise ErroOperador(409, "Esta versão do plano não está ativa para a revisão importada.")
             plano = json.loads(linha["plano"])
             versao = linha["plan_version"]
-            if nome == "decidir-plano":
+            sem_construcao = self.cfg.executor in COM_CONSTRUCAO and not (plano.get("construction") or {}).get("document")
+            if nome == "planejar":
+                if self.cfg.executor not in COM_CONSTRUCAO:
+                    raise ErroOperador(409, f"O executor {self.cfg.executor} não usa o planejamento por IA.")
+                if not sem_construcao:
+                    raise ErroOperador(409, "Este plano já tem a construção. Revise-o para a aprovação 1.")
+                if linha["decisao"]:
+                    raise ErroOperador(409, "O plano base já recebeu uma decisão. Importe uma nova revisão.")
+                atual = db.execute("SELECT situacao FROM operador_planejamentos WHERE plano_id=?", (linha["id"],)).fetchone()
+                # Idempotente: só uma chamada por plano base, salvo depois de uma falha.
+                if atual is None or atual["situacao"] == "falhou":
+                    with self.registro._escrita() as tx:
+                        tx.execute("INSERT OR REPLACE INTO operador_planejamentos(plano_id,situacao,resultado) "
+                                   "VALUES(?,'planejando','{}')", (linha["id"],))
+                    self.pool.submit(self._efetuar_planejamento, linha["id"], plano)
+            elif nome == "decidir-plano":
+                if corpo["aprovar"] and sem_construcao:
+                    raise ErroOperador(409, "Gere o plano de construção por IA antes da aprovação 1.")
                 self.registro.decidir_plano(self.projeto, versao, corpo["pessoa"], corpo["aprovar"])
             elif nome == "executar":
                 if linha["decisao"] != "plano_aprovado":
                     raise ErroOperador(409, "É necessária a primeira aprovação humana para este plano.")
+                if sem_construcao:
+                    raise ErroOperador(409, "O plano aprovado não tem a construção exigida pelo executor.")
                 anterior = corpo.get("retry_run_id", "")
                 if not isinstance(anterior, str) or anterior and not re.fullmatch(r"[a-f0-9]{32}", anterior):
                     raise ErroOperador(400, "Identificador da tentativa anterior inválido.")
@@ -346,6 +482,38 @@ class Operador:
                 elif self.registro.consultar(fila["run_id"])["state"] != "promovida":
                     entregar(self.registro, self.raiz, fila["run_id"], plano["destination"])
             return self.estado()
+
+    def eventos(self, run_id):
+        """Atividade do harness da execução ativa: final do eventos.jsonl e a medição, quando houver."""
+        with self.mutex, closing(self.registro._conectar()) as db:
+            _, _, fila = self._linhas(db)
+        if not fila or fila["run_id"] != run_id:
+            raise ErroOperador(404, "Execução desconhecida para este projeto.")
+        pasta = self.raiz / "revisao" / run_id
+        lido = _ler_final(pasta, "eventos.jsonl", LIMITE_EVENTOS)
+        eventos, truncado = [], False
+        if lido is not None:
+            dados, truncado = lido
+            linhas = dados.split(b"\n")
+            if truncado:
+                linhas = linhas[1:]  # a primeira linha pode estar cortada
+            for linha in linhas:
+                try:
+                    bruto = json.loads(linha)
+                except (ValueError, RecursionError):
+                    continue
+                if not isinstance(bruto, dict):
+                    continue
+                evento = {k: bruto.get(k) for k in ("step", "type", "message", "attempt", "ts")}
+                if not all(isinstance(evento[k], str) for k in ("step", "type", "message", "ts")):
+                    continue
+                evento["message"] = evento["message"][:500]
+                if type(evento["attempt"]) is not int:
+                    evento["attempt"] = None
+                evento["dados"] = _compacto(bruto.get("dados"))
+                eventos.append(evento)
+        return {"run_id": run_id, "eventos": eventos[-MAX_EVENTOS:], "truncado": truncado or len(eventos) > MAX_EVENTOS,
+                "medicao": _medicao(pasta)}
 
     def baixar(self, run_id, nome):
         with self.mutex, closing(self.registro._conectar()) as db:

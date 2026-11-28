@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from .aprovacoes import ErroAprovacao
+from .harness.config import ConfigHarness, ErroConfiguracao
 from .operador import ARQUIVOS, MAX_CONTEXTO, ErroOperador, FonteEntrevista, Operador, _arquivo
 
 MAX_PEDIDO = 16 * 1024
@@ -92,6 +93,8 @@ class Handler(BaseHTTPRequestHandler):
                             raise ErroOperador(400, "Informe uma revisão numérica.")
                         revisao = int(q["revision"][0])
                     return self._json(200, op.fonte_atual(revisao))
+                if len(rota) == 3 and rota[0] == "runs" and rota[2] == "eventos":
+                    return self._json(200, op.eventos(rota[1]))
                 if len(rota) == 4 and rota[0] == "runs" and rota[2] == "arquivos" and rota[3] in ARQUIVOS:
                     nome = rota[3]
                     dados = op.baixar(rota[1], nome)
@@ -128,13 +131,19 @@ def main():
         raise SystemExit("Configure KORDA_OPERADOR_PROJETO com o identificador da entrevista.")
     fonte = FonteEntrevista(exports=env.get("KORDA_OPERADOR_EXPORTS"), url=env.get("KORDA_OPERADOR_CONTEXTO_URL"),
                             token=env.get("KORDA_OPERADOR_CONTEXTO_TOKEN"))
+    try:
+        # Mesmas variáveis da CLI: KORDA_EXECUTOR, KORDA_PERMITIR_LLM_REAL, KORDA_LLM_CHAVE, orçamento etc.
+        cfg = ConfigHarness.de_ambiente(env)
+    except ErroConfiguracao as exc:
+        raise SystemExit(f"Configuração do harness: {exc}") from None
     proposta = None
     if arquivo := env.get("KORDA_OPERADOR_PROPOSTA_N1"):
         caminho = Path(arquivo)
         proposta = json.loads(_arquivo(caminho.parent, caminho.name, MAX_CONTEXTO))
     op = Operador(projeto, raiz=env.get("KORDA_OPERADOR_RAIZ", repo / "runs/operador"),
                   fontes=env.get("KORDA_OPERADOR_FONTES", repo / "data/synthetic/output/01_demo"),
-                  destino=env.get("KORDA_OPERADOR_DESTINO", "painel-demo"), fonte=fonte, proposta=proposta)
+                  destino=env.get("KORDA_OPERADOR_DESTINO", "painel-demo"), fonte=fonte, proposta=proposta,
+                  cfg=cfg)
     try:
         with ThreadingHTTPServer(("127.0.0.1", porta), Handler) as servidor:
             servidor.operador, servidor.token = op, token.encode()

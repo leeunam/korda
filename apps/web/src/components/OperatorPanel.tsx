@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeftIcon, ArrowPathIcon, ArrowDownTrayIcon } from "@heroicons/react/24/outline";
 import { caminhoProjeto, consultar, legivel, type Fonte, type Lacuna, type Plano, type Projeto } from "@/lib/operador";
+import { AtividadeHarness, HarnessBadge, PlanejamentoIA } from "./HarnessPanel";
 import "./operador.css";
 
 const reais = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
@@ -53,8 +54,8 @@ function Revisao({ plano }: { plano: Plano }) {
   </>;
 }
 
-function Decisao({ entrega = false, bloqueado, decidir }: {
-  entrega?: boolean; bloqueado: boolean; decidir: (aprovada: boolean, pessoa: string) => void;
+function Decisao({ entrega = false, bloqueado, podeAprovar = true, decidir }: {
+  entrega?: boolean; bloqueado: boolean; podeAprovar?: boolean; decidir: (aprovada: boolean, pessoa: string) => void;
 }) {
   const [pessoa, digitar] = useState("");
   return <form className="op-decision" onSubmit={e => e.preventDefault()}>
@@ -62,7 +63,7 @@ function Decisao({ entrega = false, bloqueado, decidir }: {
       <input value={pessoa} maxLength={120} onChange={e => digitar(e.target.value)} autoComplete="off" required />
     </label>
     <div className="op-actions">
-      <button type="button" className="op-primary" disabled={bloqueado || !pessoa.trim()} onClick={() => decidir(true, pessoa.trim())}>
+      <button type="button" className="op-primary" disabled={bloqueado || !podeAprovar || !pessoa.trim()} onClick={() => decidir(true, pessoa.trim())}>
         {entrega ? "Autorizar entrega" : "Aprovar plano"}
       </button>
       <button type="button" disabled={bloqueado || !pessoa.trim()} onClick={() => decidir(false, pessoa.trim())}>
@@ -89,7 +90,11 @@ export function OperatorPanel() {
   const fonteVisivel = fonte || projeto?.source;
   const planoSuperado = !!plano && revisaoVista > plano.context_revision;
   const runAtual = !!run && run.plan_version === plano?.plan_version;
-  const acompanhar = !!run && ["executando", "enfileirada", "iniciando"].includes(run.state);
+  const harness = projeto?.harness;
+  const planejando = plano?.planning?.state === "planejando" && !plano.construction;
+  const acompanhar = planejando || (!!run && ["executando", "enfileirada", "iniciando"].includes(run.state));
+  // Com executor que usa LLM, a aprovação 1 só cobre um plano que já tenha a construção escrita pela IA.
+  const semConstrucao = !!harness?.exige_construcao && !!plano && !plano.construction?.document;
 
   useEffect(() => {
     if (!acompanhar || ocupado) return;
@@ -152,6 +157,7 @@ export function OperatorPanel() {
       <span>Painel do operador</span></div><Link href="/run" className="op-link"><ArrowLeftIcon />Grafo de exemplo</Link></header>
     <div className="op-body">
       <h1>Operação do projeto</h1>
+      {harness && <HarnessBadge harness={harness} />}
       <section className="op-card" aria-label="Selecionar projeto">
         <form className="op-inline" onSubmit={abrir}><label>Projeto
           <input value={id} onChange={e => mudarId(e.target.value)} required maxLength={128} placeholder="ID da entrevista" autoComplete="off" />
@@ -178,9 +184,16 @@ export function OperatorPanel() {
       <section className="op-card"><h2>Plano de execução</h2>
         {plano ? <><p className="op-state" data-state={plano.state}>{legivel(plano.state)}</p><Revisao plano={plano} />
           {planoSuperado && <p className="op-warning" role="status">A revisão {revisaoVista} é mais recente que este plano. Importe a revisão atual para decidir.</p>}
-          {["aguardando_aprovacao", "plano_rejeitado"].includes(plano.state) &&
-            <Decisao key={plano.plan_version} bloqueado={ocupado || planoSuperado} decidir={(aprovar, pessoa) =>
-              comando("decidir-plano", { plan_version: plano.plan_version, aprovar, pessoa })} />}
+          {harness && <PlanejamentoIA plano={plano} harness={harness} bloqueado={ocupado || planoSuperado}
+            planejar={() => comando("planejar", { plan_version: plano.plan_version })} />}
+          {["aguardando_aprovacao", "plano_rejeitado"].includes(plano.state) && <>
+            {semConstrucao && <p className="op-muted" role="status">A aprovação 1 fica disponível quando houver o plano de construção.</p>}
+            <Decisao key={plano.plan_version} bloqueado={ocupado || planoSuperado || planejando} podeAprovar={!semConstrucao}
+              decidir={(aprovar, pessoa) => comando("decidir-plano", { plan_version: plano.plan_version, aprovar, pessoa })} />
+          </>}
+          {plano.state === "plano_aprovado" && (!runAtual || run?.state === "falhou") && harness?.llm_real &&
+            <p className="op-muted">A execução usa <strong>{harness.modelo}</strong> para construir e corrigir os modelos e consome créditos
+              {harness.orcamento_usd != null && <> até o teto configurado</>}.</p>}
           {plano.state === "plano_aprovado" && (!runAtual || run?.state === "falhou") &&
             <button className="op-primary" disabled={ocupado || planoSuperado} onClick={() => comando("executar", { plan_version: plano.plan_version,
               ...(runAtual && run?.state === "falhou" ? { retry_run_id: run.run_id } : {}) })}>
@@ -199,6 +212,7 @@ export function OperatorPanel() {
             comando("decidir-entrega", { run_id: run.run_id, plan_version: run.plan_version, aprovar, pessoa })} />}
         {runAtual && run.state === "entrega_autorizada" && <button className="op-primary" disabled={ocupado || planoSuperado}
           onClick={() => comando("promover", { run_id: run.run_id, plan_version: run.plan_version })}>Promover entrega</button>}
+        <AtividadeHarness key={"atividade-" + run.run_id} base={base} run={run} />
         {run.state === "promovida" && <div className="op-files"><h3>Arquivos entregues</h3>
           {run.arquivos.map(nome => <a key={nome} download={nome}
             href={base + "/runs/" + encodeURIComponent(run.run_id) + "/arquivos/" + encodeURIComponent(nome)}><ArrowDownTrayIcon />{nome}</a>)}</div>}

@@ -15,6 +15,8 @@ from services.planning.korda_planning import gerar_plano
 from services.planning.tests.test_ponte_contexto import entrevista_completa
 from korda_execution.aprovacoes import ErroAprovacao
 from korda_execution.artefatos import inventario
+from korda_execution.harness.cliente_chat import ClienteChatFalso, RespostaChat
+from korda_execution.harness.config import ConfigHarness
 from korda_execution.operador import ErroOperador, FonteEntrevista, Operador
 from korda_execution.operador_http import Handler
 
@@ -34,7 +36,7 @@ class SocketMemoria:
         pass
 
 
-class TestOperadorHTTP(unittest.TestCase):
+class BaseOperador(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -45,6 +47,7 @@ class TestOperadorHTTP(unittest.TestCase):
         (self.exports / self.projeto).mkdir(parents=True)
         self.gravar(self.doc)
         self.chamadas = 0
+        self.executor = "roteirizado"
         self.abrir = threading.Event()
         self.abrir.set()
         self.falhar = False
@@ -59,15 +62,25 @@ class TestOperadorHTTP(unittest.TestCase):
         path.write_text(json.dumps(doc))
         return path
 
-    def executar(self, registro, plano, run_id, *, raiz, fontes, cfg):
+    def executar(self, registro, plano, run_id, *, raiz, fontes, cfg, cliente_llm=None):
         registro.iniciar(plano["project_id"], plano["plan_version"], run_id)
         self.chamadas += 1
-        assert cfg.executor == "roteirizado" and not cfg.permitir_llm_real and not cfg.chave_api
+        assert cfg.executor == self.executor and not cfg.permitir_llm_real and not cfg.chave_api
         if self.falhar or not self.abrir.wait(timeout=3):
             raise RuntimeError("falha no executor de teste")
         pasta = raiz / "revisao" / run_id
         saida = pasta / "resultados"
         saida.mkdir(parents=True)
+        with (pasta / "eventos.jsonl").open("w") as eventos:
+            for evento in ({"step": "construcao", "type": "file_written", "message": "models/prata_ctes.sql",
+                            "attempt": 1, "ts": "2026-11-28T10:00:00.000Z",
+                            "dados": {"caminho": "models/prata_ctes.sql", "bytes": 120, "perfil": {"grande": 1}}},
+                           "linha corrompida",
+                           {"step": "modelos", "type": "test_passed", "message": "build ok", "attempt": 2,
+                            "ts": "2026-11-28T10:01:00.000Z", "dados": {"erro": "x" * 5000}}):
+                eventos.write((evento if isinstance(evento, str) else json.dumps(evento)) + "\n")
+        (pasta / "medicao.json").write_text(json.dumps({"executor": cfg.executor, "synthetic": True, "tentativas": 1,
+                                                        "tokens_entrada": 10, "por_tentativa": [{"segredo": 1}]}))
         (saida / "kpis.json").write_text(json.dumps({"kpis": {"custo_frete_por_entrega": 10, "otif_pct": 45, "ocupacao_pct": 60}}))
         for nome in ("por_pedido.csv", "por_viagem.csv"):
             (saida / nome).write_text("id,valor\n1,45\n")
@@ -94,6 +107,18 @@ class TestOperadorHTTP(unittest.TestCase):
 
     def aguardar(self):
         self.op.pool.submit(lambda: None).result(timeout=8)
+
+    def http(self, metodo, caminho, *, corpo=b"", autenticado=True):
+        cab = b"Authorization: Bearer token\r\n" if autenticado else b""
+        req = (f"{metodo} /v1/projetos/{self.projeto}{caminho} HTTP/1.0\r\n".encode() + cab +
+               f"Content-Length: {len(corpo)}\r\nContent-Type: application/json\r\n\r\n".encode() + corpo)
+        sock = SocketMemoria(req)
+        Handler(sock, ("127.0.0.1", 1), SimpleNamespace(operador=self.op, token=b"token"))
+        headers, resultado = bytes(sock.saida).split(b"\r\n\r\n")
+        return int(headers.split()[1]), json.loads(resultado)
+
+
+class TestOperadorHTTP(BaseOperador):
 
     def test_execucao_idempotente_gates_reais_download_integro(self):
         v = {"plan_version": self.importar()["plan"]["plan_version"]}
@@ -184,15 +209,6 @@ class TestOperadorHTTP(unittest.TestCase):
             with self.assertRaises(ErroOperador):
                 self.op.fonte_atual()
 
-    def http(self, metodo, caminho, *, corpo=b"", autenticado=True):
-        cab = b"Authorization: Bearer token\r\n" if autenticado else b""
-        req = (f"{metodo} /v1/projetos/{self.projeto}{caminho} HTTP/1.0\r\n".encode() + cab +
-               f"Content-Length: {len(corpo)}\r\nContent-Type: application/json\r\n\r\n".encode() + corpo)
-        sock = SocketMemoria(req)
-        Handler(sock, ("127.0.0.1", 1), SimpleNamespace(operador=self.op, token=b"token"))
-        headers, resultado = bytes(sock.saida).split(b"\r\n\r\n")
-        return int(headers.split()[1]), json.loads(resultado)
-
     def test_transporte_autenticacao_revisao_e_corpo(self):
         self.assertEqual(self.http("GET", "", autenticado=False)[0], 401)
         self.assertEqual(self.http("GET", "")[1]["project_id"], self.projeto)
@@ -217,3 +233,99 @@ class TestOperadorHTTP(unittest.TestCase):
             self.assertEqual(req.get_header("Authorization"), "Bearer apenas-leitura")
         with self.assertRaises(ValueError):
             FonteEntrevista(url="http://example.org", token="apenas-leitura")
+
+    def test_eventos_e_medicao_da_execucao_ativa_sao_compactados(self):
+        v = self.aprovar()
+        run = self.op.acao("executar", v)["run"]["run_id"]
+        self.aguardar()
+        status, atividade = self.http("GET", f"/runs/{run}/eventos")
+        self.assertEqual(status, 200)
+        self.assertEqual([e["type"] for e in atividade["eventos"]], ["file_written", "test_passed"])
+        self.assertEqual(atividade["eventos"][0]["dados"], {"caminho": "models/prata_ctes.sql", "bytes": 120})
+        self.assertEqual(len(atividade["eventos"][1]["dados"]["erro"]), 300)
+        self.assertEqual(atividade["medicao"], {"executor": "roteirizado", "synthetic": True, "tentativas": 1,
+                                                "tokens_entrada": 10})
+        self.assertEqual(self.http("GET", "/runs/" + "0" * 32 + "/eventos")[0], 404)
+        self.assertEqual(self.op.estado()["harness"]["executor"], "roteirizado")
+        self.assertFalse(self.op.estado()["harness"]["exige_construcao"])
+        self.assertEqual(self.http("POST", "/planejar", corpo=json.dumps(v).encode())[0], 409)
+
+
+class TestOperadorConstrucaoIA(BaseOperador):
+    """Com um executor que usa LLM, a construção planejada pela IA precede a aprovação 1."""
+
+    DOC = "## Modelos\nprata_ctes\n## Regras aplicadas\n…\n## Métricas\n…\n## Testes de aceite\n…\n## Premissas e lacunas\n…"
+
+    def setUp(self):
+        super().setUp()
+        self.op.fechar()
+        self.executor = "falso"
+        self.cliente = ClienteChatFalso([])
+        self.op = Operador(self.projeto, raiz=self.raiz / "runs-ia", fontes=self.raiz / "fontes", fonte=self.fonte,
+                           executar_run=self.executar, cfg=ConfigHarness.de_ambiente({"KORDA_EXECUTOR": "falso"}),
+                           cliente_llm=self.cliente)
+        self.addCleanup(self.op.fechar)
+
+    def responder(self, pronto, perguntas=()):
+        bloco = json.dumps({"pronto_para_construir": pronto, "perguntas": list(perguntas)}, ensure_ascii=False)
+        self.cliente.respostas.append(RespostaChat.texto(f"{self.DOC}\n\n```json\n{bloco}\n```\n", tokens=(400, 250)))
+
+    def test_construcao_pela_ia_substitui_o_plano_base_antes_da_aprovacao(self):
+        base = self.importar()
+        self.assertTrue(base["harness"]["exige_construcao"])
+        v = {"plan_version": base["plan"]["plan_version"]}
+        self.assertIsNone(base["plan"]["construction"])
+        with self.assertRaisesRegex(ErroOperador, "construção"):
+            self.op.acao("decidir-plano", {**v, "pessoa": "Revisora", "aprovar": True})
+        self.responder(True)
+        self.assertEqual(self.op.acao("planejar", v)["plan"]["planning"]["state"], "planejando")
+        self.aguardar()
+        estado = self.op.estado()
+        plano = estado["plan"]
+        self.assertNotEqual(plano["plan_version"], v["plan_version"])
+        self.assertEqual(plano["construction"]["document"].strip(), self.DOC)
+        self.assertTrue(plano["construction"]["synthetic"])
+        self.assertEqual(plano["planning"]["state"], "pronto")
+        self.assertEqual(plano["planning"]["medicao"]["tokens_saida"], 250)
+        self.assertEqual(len(self.cliente.pedidos), 1)
+        # A versão base foi substituída e não pode mais ser aprovada; reimportar não a restaura.
+        with self.assertRaises(ErroOperador):
+            self.op.acao("decidir-plano", {**v, "pessoa": "Revisora", "aprovar": True})
+        self.assertEqual(self.importar()["plan"]["plan_version"], plano["plan_version"])
+        with self.assertRaises(ErroOperador):
+            self.op.acao("planejar", {"plan_version": plano["plan_version"]})
+        novo = {"plan_version": plano["plan_version"]}
+        self.op.acao("decidir-plano", {**novo, "pessoa": "Revisora", "aprovar": True})
+        self.op.acao("executar", novo)
+        self.aguardar()
+        self.assertEqual(self.chamadas, 1)
+        self.assertEqual(self.op.estado()["run"]["state"], "aguardando_aprovacao_entrega")
+
+    def test_perguntas_da_ia_voltam_para_a_descoberta_sem_plano_novo(self):
+        v = {"plan_version": self.importar()["plan"]["plan_version"]}
+        pergunta = {"pergunta": "O OTIF conta entregas parciais?", "lacuna": "completude",
+                    "metricas_afetadas": ["otif_pct"], "motivo": "sem regra no contexto"}
+        self.responder(False, [pergunta])
+        self.op.acao("planejar", v)
+        self.aguardar()
+        plano = self.op.estado()["plan"]
+        self.assertEqual(plano["plan_version"], v["plan_version"])
+        self.assertEqual(plano["planning"]["state"], "perguntas")
+        self.assertEqual(plano["planning"]["perguntas"], [pergunta])
+        # Sem nova revisão, não repete a chamada paga.
+        self.op.acao("planejar", v)
+        self.aguardar()
+        self.assertEqual(len(self.cliente.pedidos), 1)
+
+    def test_falha_do_planejamento_fica_visivel_e_pode_ser_repetida(self):
+        v = {"plan_version": self.importar()["plan"]["plan_version"]}
+        self.cliente.respostas.append(RespostaChat.texto(self.DOC, tokens=(10, 10)))  # sem bloco de decisão
+        self.op.acao("planejar", v)
+        self.aguardar()
+        planejamento = self.op.estado()["plan"]["planning"]
+        self.assertEqual(planejamento["state"], "falhou")
+        self.assertIn("decisão", planejamento["erro"])
+        self.responder(True)
+        self.op.acao("planejar", v)
+        self.aguardar()
+        self.assertEqual(self.op.estado()["plan"]["planning"]["state"], "pronto")
