@@ -180,6 +180,60 @@ python -m services.execution.korda_execution executar runs/preparo/plano-02-cons
 
 Para medir offline, use `python3 -m evaluation.worker.avaliador --empresa 02_variacao --resultados runs/worker/revisao/$RUN_ID/resultados --fontes data/synthetic/output/02_variacao`, sem `--landing`, que segue só para a 01.
 
+## Manutenção em replay (prova de conceito)
+
+**Replay sintético, não operação contínua.** Os sistemas são simulados e os eventos do "dia seguinte" são pedidos ao [simulador](../../infra/sistemas-simulados/README.md#eventos-para-a-manutenção-replay). O [`docs/scope.md`](../../docs/scope.md) exclui "operação contínua" da primeira entrega. Esta PoC mostra o desenho com replay, e a decisão de escopo fica com o time. Código em [`korda_execution/manutencao.py`](korda_execution/manutencao.py).
+
+A ideia: **mudou o formato, a Korda corrige; mudou o significado, ela pergunta.** O código detecta e classifica, o agente só reescreve modelos, e os testes protegidos julgam.
+
+```
+plano N1 aprovado (as_of = N)
+  └─ manutencao verificar --dia N+1 ── replay: tudo até N numa carga, depois o dia N+1 (com inventário)
+       └─ diagnóstico em código (sem LLM)
+            ├─ formato  (1 coluna sumiu + 1 apareceu, mesmo perfil de formato) ─┐
+            ├─ atraso   (fonte com último dia < relógio do replay) ─ janela fica no corte
+            └─ significado (fonte nova, coluna sem par, formato diferente)      │
+                 └─ pergunta no registro: aguardando_aprovacao_envio            │
+  manutencao aplicar <diagnóstico> ◄─────────────────────────────────────────────┘
+       └─ versão nova (janela até o corte + column_aliases + nota) ─ regras iguais? ─ aprovação 1 herdada
+            └─ execução (mesmo replay, harness, testes protegidos) ─ aguardando_aprovacao_entrega (aprovação 2 humana)
+```
+
+| Classe | Como o código decide | Ação |
+| --- | --- | --- |
+| `formato` | Escalonamento da ingestão com exatamente uma coluna ausente e uma nova no mesmo objeto. As classes de formato da nova estão contidas nas da antiga, e a taxa de nulos difere no máximo 0,25 (`perfis_compativeis`, só contagens de [`perfil.py`](referencia/ingestao_n1/perfil.py)). | Versão nova com `column_aliases`. A ingestão aceita a troca declarada, e o bronze lê `coalesce` dos dois nomes. |
+| `atraso` | Último dia da fonte (maior marca do TMS; maior pasta de CT-e do inventário) anterior ao relógio do replay. O ERP não tem sinal de data (lacuna `lac-erp-atualizacao`). | A janela fica no corte (último dia completo em todas as fontes com sinal). Só há versão nova se o corte passar do `as_of` entregue. |
+| `significado` | Tabela do ERP no inventário e fora do plano; coluna nova ou ausente sem par; par com formato diferente; tabela que sumiu. **Na dúvida, é `significado`.** | Pergunta montada em código, no formato de lacuna do contexto (`topic`, `key`, `question`, `blocking`), registrada como `aguardando_aprovacao_envio`. Escalonamento sem resposta bloqueia; fonte nova não bloqueia a janela (fica de fora). |
+
+Regras de controle:
+- **Aprovação 1 herdada só com regras iguais.** O registro (`Registro.registrar_manutencao`) compara a versão aprovada e ativa com a nova (`regras_iguais`). Fora métricas, regras, tarefas, lacunas, modelos e destino, a versão nova só pode avançar a janela, acrescentar renomeações e acrescentar uma nota ao fim do documento de construção. Qualquer outra diferença deixa a versão aguardando decisão humana. A herança fica na auditoria (`aprovacao_herdada_manutencao`).
+- **A aprovação 2 nunca é herdada.** A execução de manutenção para em `aguardando_aprovacao_entrega`.
+- **Sem LLM no diagnóstico nem no replanejamento.** A versão nova sai de `versao_de_manutencao` (planejamento), pelo mesmo `_montar` do plano original. O LLM só entra na construção, como em qualquer execução.
+- **Nada é enviado.** A aprovação de envio só muda o estado da pergunta. Mandar ao WhatsApp e mostrar no painel ficam para as frentes de contexto e de interface.
+- **Janela parcial:** a manutenção executa com `permitir_janela_parcial=True`. O fluxo normal continua recusando janela parcial.
+
+```bash
+# plano N1 com --ate-dia 2026-09-29, planejado, registrado e aprovado (seções acima)
+python -m services.execution.korda_execution manutencao verificar demo-01 --dia 2026-09-30 --renomear
+#   saída 0 = nada; 4 = ação automática (nova_versao ou aguardar_dados); 5 = aguardar_resposta
+python -m services.execution.korda_execution manutencao aplicar <id-do-diagnóstico>
+python -m services.execution.korda_execution manutencao verificar demo-01 --dia 2026-09-30 --atrasar tms
+python -m services.execution.korda_execution manutencao verificar demo-01 --dia 2026-09-30 --fonte-nova
+python -m services.execution.korda_execution manutencao perguntas demo-01
+python -m services.execution.korda_execution manutencao decidir-pergunta <id> aprovar --pessoa "Responsável"
+```
+
+Cada diagnóstico fica em `<raiz>/manutencao/<id>/`: `diagnostico.json`, `eventos.jsonl` e a landing privada da verificação. A execução de manutenção também registra os achados no `eventos.jsonl` do run, que a rota de eventos do painel já lê. Os tipos de evento (`maintenance_started`, `change_detected`, `question_queued`, `maintenance_diagnosed`, `maintenance_replanned`, `approval_inherited`, `maintenance_built`) são provisórios até a K01. No adaptador, só `approval_inherited` tem par (`approval_1/approval_granted`).
+
+Testes: [`tests/test_manutencao.py`](tests/test_manutencao.py) (classificação, guarda de regras, registro e perguntas; sem Docker) e [`tests/test_manutencao_docker.py`](tests/test_manutencao_docker.py) (os três eventos na 01_demo, com o executor falso). Na renomeação, os KPIs e as tabelas da execução de manutenção batem com o gabarito do período inteiro.
+
+Limites:
+- A detecção de atraso supõe que cada fonte entrega todo dia do replay. Um dia sem CT-e ou sem viagem pareceria atraso.
+- O TMS simulado não tem índice de recursos, então um recurso novo da API não é detectado. Só tabelas novas do ERP são.
+- O par renomeado é conservador: pode gerar perguntas a mais, mas não deve gerar correções erradas. A comparação de formato não prova que o significado é o mesmo. Por isso a aprovação 2 continua humana.
+- O cenário de atraso não tem gabarito por janela.
+- Só a 01_demo tem N1.
+
 ## Montagens e credenciais
 
 | Etapa | Acesso concedido |
@@ -229,7 +283,8 @@ Os testes de nível 1 também precisam de `docker build -t korda-simulados:dev i
 | [`korda_execution/sandbox.py`](korda_execution/sandbox.py) | Interface `Sandbox` (`criar`, `enviar_arquivos`, `rodar_comando`, `destruir`) e `LocalDockerSandbox`. |
 | [`korda_execution/worker.py`](korda_execution/worker.py) | Orquestração: lote e landing, bronze, sandbox, harness, captura e pacote de entrega. |
 | [`korda_execution/construcao.py`](korda_execution/construcao.py) | Construção a partir do documento aprovado (executores `chat`, `falso` e `roteirizado`), verificação dbt + exportação e medição. |
-| [`korda_execution/lote.py`](korda_execution/lote.py) | Lote autorizado → landing N0/N1 e `ingestao.json`. |
+| [`korda_execution/lote.py`](korda_execution/lote.py) | Lote autorizado → landing N0/N1 e `ingestao.json`; replay de manutenção (dia entregue + dias novos com eventos). |
+| [`korda_execution/manutencao.py`](korda_execution/manutencao.py) | Manutenção em replay: `verificar` (cargas + inventário), `diagnosticar` (classes em código), `aplicar` (versão nova com aprovação 1 herdada se as regras forem iguais) e perguntas para aprovação de envio. |
 | [`korda_execution/operador.py`](korda_execution/operador.py) | Painel local (`/operador`): importa a revisão da entrevista, gera o plano, registra as duas decisões e serve o `pacote.zip` montado da pasta promovida. |
 | [`korda_execution/ferramentas.py`](korda_execution/ferramentas.py) | Ferramentas que o harness expõe ao agente. |
 | [`korda_execution/caminhos.py`](korda_execution/caminhos.py) | Política de caminhos e lista branca do dbt. |
