@@ -58,4 +58,4 @@ python3 packages/contracts/ingestion_plan/v0.1.0/validate.py packages/contracts/
 O [plano v0.2.0](../../plan/v0.2.0/README.md) incorpora a seção integral de N1. A primeira aprovação cobre o hash da proposta e a janela.
 
 - A evidência `ev-fontes` só confirma quais sistemas existem. Método, frequência e latência ainda são lacunas abertas nos exemplos.
-- O contrato de contexto fixa `freight_link` com os nomes de coluna da 01. Para a 02 e a 03, o vínculo entre fontes precisa ser descrito por empresa; isso fica para alinhar com o Marcus.
+- O contrato de contexto aceita dois valores de `freight_link`: os nomes de coluna da 01 (conjunto A) e os da 02 (conjunto B), desde 28/11/2026. A 03 e um vínculo descrito livremente por empresa ainda ficam para alinhar com o Marcus.

@@ -38,6 +38,9 @@ def preparar_construcao(plano, config=None, *, cliente_llm=None):
     disponiveis = {p.relative_to(PROJETO).as_posix() for p in (PROJETO / "models").glob("*.sql")}
     if not historico and (not modelos or len(modelos) != len(set(modelos)) or set(modelos) != disponiveis):
         raise FalhaPreparo("o plano deve autorizar os modelos exatos deste pipeline; gere e aprove a nova versão")
+    if config.executor == "roteirizado" and plano.get("dataset") not in (None, "01_demo"):
+        raise FalhaPreparo("os modelos de referência do roteirizado são da 01_demo: use chat ou claude_cli "
+                           f"para {plano.get('dataset')}")
     if config.executor == "chat" and (not config.permitir_llm_real or not config.chave_api):
         raise ErroConfiguracao("o executor chat exige autorização de LLM e credencial")
     if config.executor == "agente_sdk":
