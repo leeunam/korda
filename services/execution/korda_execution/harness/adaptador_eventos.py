@@ -25,6 +25,8 @@ MAPA: dict[tuple[str, str], tuple[str, str]] = {
     ("construcao", "file_written"): ("agent", "file_written"),
     # Só recusas de escrita ou do hook; ver _recusa_de_escrita.
     ("construcao", "tool_refused"): ("write_hook", "write_blocked"),
+    # Manutenção: a versão nova herdou a aprovação 1 (regras iguais, conferidas em código).
+    ("manutencao", "approval_inherited"): ("approval_1", "approval_granted"),
 }
 CAMPOS_CUSTO = ("custo_total_centavos", "orcamento_centavos", "custo_estimado")
 NOTA = ("Exportado de eventos.jsonl do worker pelo adaptador provisório "

@@ -260,6 +260,40 @@ def anexar_construcao(plano, construcao):
     return anexado
 
 
+def versao_de_manutencao(plano, *, as_of, aliases=None, nota=None):
+    """Nova versão de um plano N1 aprovado, gerada pela manutenção (sem LLM e sem mudar regras).
+
+    Muda só o que não exige conhecimento de negócio: a janela simulada (`as_of`), as
+    renomeações de coluna aceitas (`aliases` = {"tms/tms_entregas": {"dt_baixa": ["dt_baixa_v2"]}})
+    e uma nota no fim do documento de construção. Métricas, regras, tarefas, lacunas, modelos
+    e destino saem do mesmo `_montar` do plano original; o registro confere isso de novo.
+    """
+    validar_plano(plano)
+    ingestao = copy.deepcopy(plano.get("ingestion"))
+    if not ingestao or ingestao["level"] != "n1" or ingestao["window"]["kind"] != "simulated_as_of":
+        raise ValueError("a manutenção em replay exige um plano N1 com janela simulated_as_of")
+    ingestao["window"] = {"kind": "simulated_as_of", "as_of": as_of}
+    proposta = ingestao["proposal"]
+    objetos = {f"{f['system']}/{o['name']}": o for f in proposta["sources"] for o in f["objects"]}
+    for chave, trocas in (aliases or {}).items():
+        if chave not in objetos:
+            raise ValueError(f"objeto de ingestão desconhecido para a renomeação: {chave}")
+        atuais = objetos[chave].setdefault("column_aliases", {})
+        for coluna, novos in trocas.items():
+            atuais[coluna] = sorted(set(atuais.get(coluna, [])) | set(novos))
+    ingestao["proposal_sha256"] = _versao(proposta)
+    contexto = {chave: plano[chave] for chave in CAMPOS_CONTEXTO}
+    contexto.update(schema_version=VERSAO_CONTEXTO, revision=plano["context_revision"], state=plano["context_state"])
+    novo = _montar(contexto, plano["destination"], plano["cost_estimate_brl_cents"], plano["dataset"], ingestao)
+    if "construction" in plano:
+        construcao = copy.deepcopy(plano["construction"])
+        if nota:
+            construcao["document"] = construcao["document"].rstrip() + "\n\n" + nota.strip() + "\n"
+        novo = _com_construcao(novo, construcao)
+    validar_plano(novo)
+    return novo
+
+
 def validar_plano(plano):
     """Confere a revisão exata, inclusive documentos legados com autorização limitada."""
     versao = plano.get("schema_version") if isinstance(plano, dict) else None

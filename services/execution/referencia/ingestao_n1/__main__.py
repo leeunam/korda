@@ -248,12 +248,15 @@ def executar(plano: dict, landing: Path, entrega_cte: Path) -> dict:
             _uniao(con, fontes_t, landing / f"{nome}.parquet")
         _uniao(con, [p for c in cargas if (p := landing / "_cargas" / f"{c:04d}" / "_rejeitados.parquet").is_file()],
                landing / "_rejeitados.parquet")
-        tabelas_manifesto = {
-            nome: {"arquivo": f"{nome}.parquet", "origem": nome.split("/")[0],
-                   "linhas": con.execute(f"select count(*) from read_parquet({parquet.literal(str(landing / f'{nome}.parquet'))})").fetchone()[0],
-                   "colunas": [{"nome": c, "tipo": t} for c, t in esquema]}
-            for nome, (esquema, _) in sorted(tabelas.items())
-        }
+        tabelas_manifesto = {}
+        for nome in sorted(tabelas):
+            arquivo = parquet.literal(str(landing / f"{nome}.parquet"))
+            # Colunas do arquivo publicado (a união por nome pode juntar o nome antigo e o novo).
+            colunas = [(c, t) for c, t, *_ in con.execute(f"describe select * from read_parquet({arquivo})").fetchall()]
+            tabelas_manifesto[nome] = {
+                "arquivo": f"{nome}.parquet", "origem": nome.split("/")[0],
+                "linhas": con.execute(f"select count(*) from read_parquet({arquivo})").fetchone()[0],
+                "colunas": [{"nome": c, "tipo": t} for c, t in colunas]}
         n_rej = con.execute(f"select count(*) from read_parquet({parquet.literal(str(landing / '_rejeitados.parquet'))})").fetchone()[0]
     finally:
         con.close()
