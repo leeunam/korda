@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from korda_execution.contrato_saida import PROJETO, contrato_saida, texto_contrato
+from korda_execution.contrato_saida import PROJETO, contrato_saida, texto_contrato, unidades_saida
+from korda_execution.harness.contexto import texto_contrato_construcao
 
 
 class TestContratoSaida(unittest.TestCase):
@@ -62,3 +63,23 @@ class TestContratoSaida(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_unidades_e_casas_chegam_ao_planejamento_e_a_construcao(self):
+        unidades = unidades_saida()
+        self.assertEqual(unidades["ouro_por_viagem"]["ocupacao"]["casas"], 4)
+        self.assertEqual(unidades["ouro_por_pedido"]["custo_frete_rateado"]["casas"], 2)
+        for texto in (texto_contrato(), texto_contrato_construcao()):
+            self.assertIn("contrato_unidades", texto)
+            self.assertIn("- ouro_por_viagem.ocupacao: fração", texto)
+            self.assertIn("- ouro_por_pedido.custo_frete_rateado: reais (BRL), não centavos; no máximo 2 casas", texto)
+            self.assertIn("meio_par", texto)
+
+    def test_projeto_sem_contrato_de_unidades_continua_valido(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            copia = Path(tmp) / "projeto"
+            shutil.copytree(PROJETO / "tests", copia / "tests")
+            projeto = (PROJETO / "dbt_project.yml").read_text(encoding="utf-8")
+            (copia / "dbt_project.yml").write_text(projeto.split("  # Unidade e casas decimais")[0], encoding="utf-8")
+            self.assertEqual(unidades_saida(copia), {})
+            self.assertNotIn("contrato_unidades", texto_contrato(copia))
+

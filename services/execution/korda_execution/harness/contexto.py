@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 
-from ..contrato_saida import contrato_saida
+from ..contrato_saida import contrato_saida, texto_unidades
 
 CAMPOS_PLANO = ("plan_version", "editable_models", "limits", "rules", "metrics", "tasks")
 CAMPOS_METRICA_OMITIDOS = ("state", "blocking_gaps")
@@ -110,6 +110,7 @@ def texto_contrato_construcao() -> str:
     linhas = ["Contrato de saída (lido dos testes protegidos e de vars.contrato_exportacao; não renomeie):"]
     linhas += [f"- {modelo}: {', '.join(colunas) or '(colunas livres)'}" for modelo, colunas in c["modelos"].items()]
     linhas.append(f"Fontes bronze (source 'sinteticas'): {', '.join(c['fontes'])}")
+    linhas += texto_unidades()
     return "\n".join(linhas)
 
 

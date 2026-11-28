@@ -70,3 +70,17 @@ vars:
       valor_centavos: inteiro
       centavos: inteiro
       carga: inteiro
+  # Unidade e casas decimais das colunas numéricas exportadas, cobradas pelo teste contrato_unidades.
+  # Arredondamento meio-par (macros/meio_par.sql). "casas" é o máximo de casas decimais do valor gravado.
+  contrato_unidades:
+    ouro_por_pedido:
+      custo_frete_rateado: {unidade: "reais (BRL), não centavos", casas: 2}
+    ouro_por_viagem:
+      carga: {unidade: "a da coluna unidade (kg)", casas: 3}
+      ocupacao: {unidade: "fração carga / capacidade (0,8655 = 86,55%), não porcentagem", casas: 4}
+      custo_frete_total: {unidade: "reais (BRL), soma dos pedidos elegíveis a custo", casas: 2}
+      custo_por_entrega: {unidade: "reais (BRL) por entrega elegível; nulo sem entrega elegível", casas: 2}
+    ouro_kpis:
+      custo_frete_por_entrega: {unidade: "reais (BRL) por entrega elegível", casas: 4}
+      otif_pct: {unidade: "porcentagem de 0 a 100", casas: 4}
+      ocupacao_pct: {unidade: "porcentagem de 0 a 100 (soma das cargas / soma das capacidades)", casas: 4}
