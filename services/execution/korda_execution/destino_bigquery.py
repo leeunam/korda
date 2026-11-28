@@ -87,7 +87,7 @@ class ConfigBigQuery:
         return "https://datastudio.google.com/reporting/create?" + urlencode(parametros)
 
 
-def _ler(pasta: Path, relativo: str, selado: dict) -> bytes:
+def ler_selado(pasta: Path, relativo: str, selado: dict) -> bytes:
     """Bytes de um arquivo do pacote, sem seguir links, iguais aos do manifesto.json selado."""
     meta = selado.get(relativo)
     if not isinstance(meta, dict):
@@ -124,19 +124,19 @@ def tabelas_do_pacote(pasta: Path, run_id: str, plan_version: str) -> list[tuple
     publicado_em = datetime.now(timezone.utc).isoformat(timespec="seconds")
     tabelas = []
     for nome in ("por_pedido", "por_viagem"):
-        tabela = pacsv.read_csv(io.BytesIO(_ler(pasta, f"dados/{nome}.csv", selado)))
+        tabela = pacsv.read_csv(io.BytesIO(ler_selado(pasta, f"dados/{nome}.csv", selado)))
         tabelas.append((nome, parquet(tabela), tabela.num_rows))
-    bruto = json.loads(_ler(pasta, "dados/kpis.json", selado))["kpis"]
+    bruto = json.loads(ler_selado(pasta, "dados/kpis.json", selado))["kpis"]
     colunas = {k: pa.array([None if bruto.get(k) is None else float(bruto[k])], pa.float64()) for k in KPIS}
     colunas.update(run_id=pa.array([run_id]), plan_version=pa.array([plan_version]),
                    publicado_em=pa.array([publicado_em]))
     tabelas.append(("kpis", parquet(pa.table(colunas)), 1))
     if "dados/prata/linhas.json" in selado:
-        linhas = json.loads(_ler(pasta, "dados/prata/linhas.json", selado))
+        linhas = json.loads(ler_selado(pasta, "dados/prata/linhas.json", selado))
         for nome, esperado in sorted(linhas.items()):
             if not TABELA.fullmatch(nome) or type(esperado) is not int or esperado < 0:
                 raise ErroPublicacao(f"tabela prata inválida em linhas.json: {nome}")
-            tabelas.append((nome, _ler(pasta, f"dados/prata/{nome}.parquet", selado), esperado))
+            tabelas.append((nome, ler_selado(pasta, f"dados/prata/{nome}.parquet", selado), esperado))
     return tabelas
 
 

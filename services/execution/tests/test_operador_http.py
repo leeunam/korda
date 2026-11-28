@@ -251,6 +251,25 @@ class TestOperadorHTTP(BaseOperador):
         self.assertEqual(self.http("POST", "/planejar", corpo=json.dumps(v).encode())[0], 409)
 
 
+class TestPainelEntrega(BaseOperador):
+    def test_dashboard_so_da_entrega_promovida_e_conferida(self):
+        v = self.aprovar()
+        run = self.op.acao("executar", v)["run"]["run_id"]
+        self.aguardar()
+        v = {**v, "run_id": run}
+        self.assertEqual(self.http("GET", f"/runs/{run}/painel")[0], 409)
+        self.op.acao("decidir-entrega", {**v, "pessoa": "Revisor fictício", "aprovar": True})
+        self.op.acao("promover", v)
+        status, painel = self.http("GET", f"/runs/{run}/painel")
+        self.assertEqual(status, 200)
+        self.assertEqual(painel["entrega"], {"sintetico": True})
+        self.assertEqual(len(painel["pedidos"]), 1)
+        self.assertEqual((painel["truncado"], painel["publicacao"]), (False, None))
+        self.assertEqual(self.http("GET", "/runs/" + "0" * 32 + "/painel")[0], 404)
+        (self.op.raiz / "entregas" / "painel-demo" / run / "entrega.json").write_text('{"sintetico": false}')
+        self.assertEqual(self.http("GET", f"/runs/{run}/painel")[0], 409)
+
+
 class TestOperadorConstrucaoIA(BaseOperador):
     """Com um executor que usa LLM, a construção planejada pela IA precede a aprovação 1."""
 

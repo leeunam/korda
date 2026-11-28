@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeftIcon, ArrowPathIcon, ArrowDownTrayIcon } from "@heroicons/react/24/outline";
+import { ArrowLeftIcon, ArrowPathIcon, ArrowDownTrayIcon, PresentationChartBarIcon } from "@heroicons/react/24/outline";
 import { caminhoProjeto, consultar, legivel, type Fonte, type Lacuna, type Plano, type Projeto } from "@/lib/operador";
 import { AtividadeHarness, HarnessBadge, PlanejamentoIA } from "./HarnessPanel";
 import { AlvoEntrega, PublicacaoBigQuery } from "./DestinoEntrega";
@@ -221,6 +221,8 @@ export function OperatorPanel() {
           onClick={() => comando("promover", { run_id: run.run_id, plan_version: run.plan_version })}>Promover entrega</button>}
         <AtividadeHarness key={"atividade-" + run.run_id} base={base} run={run} />
         {run.publicacao && <PublicacaoBigQuery publicacao={run.publicacao} />}
+        {run.state === "promovida" && <Link className="op-dashboard" href={"/operador/dashboard/" + encodeURIComponent(projeto.project_id)}>
+          <PresentationChartBarIcon aria-hidden />Abrir dashboard da entrega</Link>}
         {run.state === "promovida" && <div className="op-files"><h3>Arquivos entregues</h3>
           {run.arquivos.map(nome => <a key={nome} download={nome}
             href={base + "/runs/" + encodeURIComponent(run.run_id) + "/arquivos/" + encodeURIComponent(nome)}><ArrowDownTrayIcon />{nome}</a>)}</div>}

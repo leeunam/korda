@@ -18,8 +18,8 @@ function alvo(metodo: string, rota: string[], busca: URLSearchParams) {
   } else if (busca.size > 0) return null;
   const download = metodo === "GET" && acao === "runs" && IDs.test(run ?? "") &&
     arquivos === "arquivos" && ARQUIVOS.has(nome) && rota.length === 6;
-  // Atividade do harness (eventos e medição) da execução: somente leitura.
-  const atividade = metodo === "GET" && acao === "runs" && IDs.test(run ?? "") && arquivos === "eventos" && rota.length === 5;
+  // Atividade do harness (eventos e medição) e dados do dashboard da execução: somente leitura.
+  const atividade = metodo === "GET" && acao === "runs" && IDs.test(run ?? "") && (arquivos === "eventos" || arquivos === "painel") && rota.length === 5;
   if (!consulta && !download && !atividade && !(metodo === "GET" && rota.length === 2) &&
       !(metodo === "POST" && rota.length === 3 && ACOES.has(acao))) return null;
   return { caminho: "/v1/" + rota.join("/") + (busca.size ? "?" + busca.toString() : ""), arquivo: download ? nome : null };

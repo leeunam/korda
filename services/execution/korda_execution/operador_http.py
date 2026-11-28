@@ -96,6 +96,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(200, op.fonte_atual(revisao))
                 if len(rota) == 3 and rota[0] == "runs" and rota[2] == "eventos":
                     return self._json(200, op.eventos(rota[1]))
+                if len(rota) == 3 and rota[0] == "runs" and rota[2] == "painel":
+                    return self._json(200, op.painel(rota[1]))
                 if len(rota) == 4 and rota[0] == "runs" and rota[2] == "arquivos" and rota[3] in ARQUIVOS:
                     nome = rota[3]
                     dados = op.baixar(rota[1], nome)
