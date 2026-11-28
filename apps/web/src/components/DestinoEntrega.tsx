@@ -1,4 +1,4 @@
-import { ArrowTopRightOnSquareIcon, CircleStackIcon } from "@heroicons/react/24/outline";
+import { ArrowTopRightOnSquareIcon, ChartBarIcon, CircleStackIcon } from "@heroicons/react/24/outline";
 import type { Alvo, Publicacao } from "@/lib/operador";
 
 const numero = new Intl.NumberFormat("pt-BR");
@@ -24,5 +24,11 @@ export function PublicacaoBigQuery({ publicacao }: { publicacao: Publicacao }) {
     <p className="op-muted">{publicacao.projeto}.{publicacao.dataset} · {data.format(new Date(publicacao.publicado_em))} · linhas conferidas</p>
     <div className="op-measure"><dl>{Object.entries(publicacao.tabelas).map(([t, n]) =>
       <div key={t}><dt className="op-hash">{t}</dt><dd>{numero.format(n)} linha(s)</dd></div>)}</dl></div>
+    {publicacao.looker && <div className="op-files">
+      <a href={publicacao.looker} target="_blank" rel="noreferrer" data-testid="looker">
+        <ChartBarIcon aria-hidden />Montar dashboard no Looker Studio<ArrowTopRightOnSquareIcon aria-hidden /></a>
+      <p className="op-muted"><small>Abre um relatório novo, ligado às views <span className="op-hash">kpis</span>,
+        {" "}<span className="op-hash">por_pedido</span> e <span className="op-hash">por_viagem</span>. Salve-o uma vez; as próximas promoções atualizam os dados.</small></p>
+    </div>}
   </div>;
 }

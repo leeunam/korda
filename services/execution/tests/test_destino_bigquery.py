@@ -106,6 +106,16 @@ class TestDestinoBigQuery(BaseOperador):
         self.assertEqual((run["state"], run["publicacao"]), ("promovida", None))
         self.assertEqual(self.bq.tabelas, {})
 
+    def test_link_do_looker_liga_as_views_estaveis(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        url = urlsplit(CFG.link_looker())
+        q = {k: v[0] for k, v in parse_qs(url.query).items()}
+        self.assertEqual((url.netloc, url.path, q["c.mode"]), ("datastudio.google.com", "/reporting/create", "edit"))
+        self.assertEqual({q[f"ds.ds{i}.tableId"] for i in range(3)}, {"kpis", "por_pedido", "por_viagem"})
+        self.assertEqual({q[f"ds.ds{i}.datasetId"] for i in range(3)}, {"korda_logistica"})
+        self.assertTrue(all(q[f"ds.ds{i}.connector"] == "bigQuery" and q[f"ds.ds{i}.type"] == "TABLE" for i in range(3)))
+
     def test_configuracao_do_ambiente(self):
         self.assertIsNone(ConfigBigQuery.de_ambiente({}))
         cfg = ConfigBigQuery.de_ambiente({"KORDA_BQ_PROJETO": "korda-demo-123", "KORDA_BQ_DATASET": "korda_logistica"})

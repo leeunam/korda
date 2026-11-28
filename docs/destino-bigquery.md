@@ -45,4 +45,6 @@ SELECT * FROM `korda-demo-123456.korda_logistica.korda_publicacoes` ORDER BY pub
 
 ## Looker Studio
 
-Ligue o relatório às **views** (`kpis`, `por_pedido`, `por_viagem`), nunca às tabelas `__run_<id>`. Assim, cada nova promoção atualiza o dashboard sem editar a fonte.
+Depois de uma promoção, **Montar dashboard no Looker Studio** (em **Publicado no BigQuery**) abre um relatório novo, em edição, já ligado às views `kpis`, `por_pedido` e `por_viagem` pela [Linking API](https://developers.google.com/looker-studio/integrate/linking-api). Salve o relatório uma vez. As próximas promoções reapontam as views, e o relatório passa a mostrar a nova execução. Para ver a mudança na hora, use **Atualizar dados** no relatório, ou reduza a atualização da fonte de dados para alguns minutos.
+
+Ligue o relatório sempre às **views**, nunca às tabelas `__run_<id>`. Os campos de `por_pedido` e `por_viagem` são os do contrato de exportação em `pipeline/projeto/dbt_project.yml` (por exemplo `custo_frete_rateado`, `otif`, `no_prazo`, `completo`, `ocupacao`, `custo_por_entrega`). Eles só existem nos resultados de uma execução real do worker. O OTIF exige pontualidade **e** completude, então não o reconstrua só com `no_prazo`.

@@ -20,6 +20,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlencode
 
 from .artefatos import _diretorio
 
@@ -30,6 +31,8 @@ TABELA = re.compile(r"[a-z][a-z0-9_]{0,63}")
 LIMITE_ARQUIVO = 64 * 1024**2
 KPIS = ("custo_frete_por_entrega", "otif_pct", "ocupacao_pct")
 AUDITORIA = "korda_publicacoes"
+# Fontes do relatório do Looker Studio: sempre as views estáveis, nunca as tabelas __run_<id>.
+FONTES_LOOKER = {"ds0": "kpis", "ds1": "por_pedido", "ds2": "por_viagem"}
 
 
 class ErroPublicacao(ValueError):
@@ -59,7 +62,20 @@ class ConfigBigQuery:
 
     def resumo(self) -> dict:
         return {"tipo": "bigquery", "projeto": self.projeto, "dataset": self.dataset, "local": self.local,
-                "console": f"https://console.cloud.google.com/bigquery?project={self.projeto}&ws=!1m4!1m3!3m2!1s{self.projeto}!2s{self.dataset}"}
+                "console": f"https://console.cloud.google.com/bigquery?project={self.projeto}&ws=!1m4!1m3!3m2!1s{self.projeto}!2s{self.dataset}",
+                "looker": self.link_looker()}
+
+    def link_looker(self) -> str:
+        """Linking API do Looker Studio: abre um relatório novo, em edição, já ligado às views."""
+        parametros = {"c.mode": "edit", "r.reportName": "Korda · Logística (dados sintéticos)"}
+        for alias, view in FONTES_LOOKER.items():
+            parametros.update({
+                f"ds.{alias}.connector": "bigQuery", f"ds.{alias}.type": "TABLE",
+                f"ds.{alias}.projectId": self.projeto, f"ds.{alias}.billingProjectId": self.projeto,
+                f"ds.{alias}.datasetId": self.dataset, f"ds.{alias}.tableId": view,
+                f"ds.{alias}.datasourceName": f"Korda · {view}",
+            })
+        return "https://datastudio.google.com/reporting/create?" + urlencode(parametros)
 
 
 def _ler(pasta: Path, relativo: str, selado: dict) -> bytes:

@@ -39,7 +39,7 @@ export type Execucao = {
   arquivos: string[];
   publicacao?: Publicacao | null;
 };
-export type Alvo = { tipo: "pasta" | "bigquery"; nome: string; projeto?: string; dataset?: string; local?: string; console?: string };
+export type Alvo = { tipo: "pasta" | "bigquery"; nome: string; projeto?: string; dataset?: string; local?: string; console?: string; looker?: string };
 export type Publicacao = Alvo & { run_id: string; plan_version: string; publicado_em: string; tabelas: Record<string, number> };
 export type Projeto = { project_id: string; source: Fonte | null; plan: Plano | null; run: Execucao | null; harness?: Harness };
 
