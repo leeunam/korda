@@ -20,6 +20,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from services.planning.korda_planning import validar_plano
+from services.planning.korda_planning.plano import DATASETS_EXECUTAVEIS
 
 from . import caminhos
 from .artefatos import capturar, capturar_infra
@@ -84,8 +85,8 @@ def _snapshot(fontes: Path, destino: Path) -> None:
 
 def _validar_parametros(plano: dict, run_id: str) -> None:
     validar_plano(plano)
-    if plano["state"] != "aguardando_aprovacao" or plano["dataset"] != "01_demo":
-        raise FalhaExecucao("o worker exige um plano completo para o lote sintético 01_demo")
+    if plano["state"] != "aguardando_aprovacao" or plano["dataset"] not in DATASETS_EXECUTAVEIS:
+        raise FalhaExecucao("o worker exige um plano completo para um lote sintético executável (01_demo ou 02_variacao)")
     if not isinstance(run_id, str) or not ID_LOCAL.fullmatch(run_id):
         raise FalhaExecucao("run_id exige um identificador local de até 64 caracteres")
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}", plano["destination"] or ""):

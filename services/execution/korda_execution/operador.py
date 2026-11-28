@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from jsonschema import ValidationError
-from services.execution.pipeline.projeto.ingerir import REGRAS_SUPORTADAS, validar_regras
+from services.execution.pipeline.projeto.ingerir import REGRAS_SUPORTADAS
 from services.planning import korda_planning as planejamento
 
 from .aprovacoes import ErroAprovacao, Registro, _evento, _invalidar, _json, _resumo_run as consultar_run
@@ -223,9 +223,10 @@ class Operador:
         contexto = p.get("contexto_planejamento")
         if contexto is not None and resumo["estado"] == "pronto":
             valores = {chave: regra["value"] for chave, regra in resumo["regras"].items()}
-            try:
-                validar_regras(valores)
-            except ValueError:
+            # O painel opera só a 01_demo: vale o conjunto exato de regras dela, não os valores da 02.
+            divergentes = valores.keys() != REGRAS_SUPORTADAS.keys() or any(
+                type(valores[c]) is not type(e) or valores[c] != e for c, e in REGRAS_SUPORTADAS.items())
+            if divergentes:
                 resumo["estado"] = "pendente"
                 for chave, esperado in REGRAS_SUPORTADAS.items():
                     valor = valores.get(chave)

@@ -162,6 +162,24 @@ python -m services.execution.korda_execution executar "$PLANO" --run-id "$RUN_ID
 
 Antes de cada etapa, o host confere o login (`claude auth status`). Em `medicao.json` e nos eventos `agent_finished`, o custo vem com `custo_estimado: true` e `cobranca: "assinatura"`: é o preço de tabela que o CLI calcula, não cobrança. O isolamento da sessão (ambiente mínimo, `--safe-mode`, `--strict-mcp-config`, conferência do init) está em [Executor `claude_cli`](korda_execution/harness/README.md#executor-claude_cli). O executor `chat` (Feita) continua disponível como alternativa.
 
+### Executar o cenário 02_variacao
+
+A 02 é o cenário de **ajuste** (o 03 continua reservado para medição). Ela tem outros nomes de coluna (conjunto B), rateio por volume e viagens de transferência (`TRF`) fora do custo e do OTIF. Como não existe entrevista da 02, o contexto é o [contexto sintético escrito à mão](../../data/synthetic/discovery/02_variacao/README.md). O `roteirizado` não roda a 02, porque os modelos de referência são da 01: use `claude_cli` (ou `chat`).
+
+```bash
+python -m services.planning.korda_planning data/synthetic/discovery/02_variacao/contexto_confirmado.json \
+  --destino pasta-demo --custo-estimado-centavos 0 > runs/preparo/plano-02.json
+export KORDA_EXECUTOR=claude_cli KORDA_PERMITIR_LLM_REAL=1
+python -m services.execution.korda_execution planejar runs/preparo/plano-02.json \
+  --contexto data/synthetic/discovery/02_variacao/contexto_confirmado.json --saida runs/preparo/plano-02-construcao.json
+python -m services.execution.korda_execution registrar runs/preparo/plano-02-construcao.json
+python -m services.execution.korda_execution decidir-plano demo-02 "$VERSAO" aprovar --pessoa "$REVISOR"
+python -m services.execution.korda_execution executar runs/preparo/plano-02-construcao.json --run-id "$RUN_ID" \
+  --fontes data/synthetic/output/02_variacao
+```
+
+Para medir offline, use `python3 -m evaluation.worker.avaliador --empresa 02_variacao --resultados runs/worker/revisao/$RUN_ID/resultados --fontes data/synthetic/output/02_variacao`, sem `--landing`, que segue só para a 01.
+
 ## Montagens e credenciais
 
 | Etapa | Acesso concedido |

@@ -108,6 +108,19 @@ class TestPlano(unittest.TestCase):
         self.assertNotEqual(variante["plan_version"], pendente["plan_version"])
         validar_plano(variante)
 
+    def test_contexto_da_02_gera_plano_executavel_com_os_nomes_do_conjunto_b(self):
+        contexto = json.loads((P2.parents[1] / "data/synthetic/discovery/02_variacao/contexto_confirmado.json")
+                              .read_text(encoding="utf-8"))
+        plano = gerar_plano(contexto, destino="pasta-demo", custo_estimado_centavos=0)
+        validar_plano(plano)
+        self.assertEqual((plano["dataset"], plano["state"]), ("02_variacao", "aguardando_aprovacao"))
+        self.assertEqual(len(plano["editable_models"]), 5)
+        self.assertEqual(plano["rules"]["rateio_cte"]["value"], "volume")
+        self.assertEqual(plano["rules"]["excluir_tipos_viagem"]["value"], ["TRF"])
+        juncoes = plano["metrics"]["custo_frete_por_entrega"]["joins"]
+        self.assertIn("TMS.PEDIDO = ERP.NUM_PEDIDO", juncoes)
+        self.assertNotIn("TMS.nr_ped = ERP.cd_ped", juncoes)
+
     def test_schema_v01_aceita_caminho_ou_padrao_somente_em_models(self):
         arquivo = P2.parents[1] / "packages/contracts/plan/v0.1.0/examples/01_demo.json"
         plano = json.loads(arquivo.read_text(encoding="utf-8"))
