@@ -240,10 +240,12 @@ def _preservar_modelos(sandbox, plano, revisao, eventos) -> None:
 
 
 def executar(registro, plano, run_id, *, raiz: Path, fontes: Path, cfg: ConfigHarness | None = None,
-             cliente_llm=None) -> dict:
+             cliente_llm=None, eventos_replay: dict | None = None, permitir_janela_parcial: bool = False) -> dict:
     """Processa a landing autorizada, chama o harness para construir, congela o resultado e monta a entrega.
 
     `cliente_llm` só existe para testes (executor `falso`, com respostas roteiradas).
+    `eventos_replay` e `permitir_janela_parcial` são da manutenção em replay sintético
+    (`manutencao.py`): a entrega vai até `as_of`, sem gabarito por período.
     """
     cfg = cfg or ConfigHarness.de_ambiente()
     _validar_parametros(plano, run_id)
@@ -280,8 +282,9 @@ def executar(registro, plano, run_id, *, raiz: Path, fontes: Path, cfg: ConfigHa
             snapshot.mkdir()
             _snapshot(Path(fontes), snapshot)
             verificar_ativa()
-            _landing, publicas, janela = preparar_lote(plano, snapshot, temporario, revisao, eventos, verificar_ativa)
-            if janela and janela[0] != janela[1]:
+            _landing, publicas, janela = preparar_lote(plano, snapshot, temporario, revisao, eventos, verificar_ativa,
+                                                       eventos_replay=eventos_replay)
+            if janela and janela[0] != janela[1] and not permitir_janela_parcial:
                 raise FalhaExecucao("a janela parcial requer uma avaliação específica para o período")
             verificar_ativa()
             sandbox = LocalDockerSandbox(run_id, PROJETO, publicas, raiz_runs=raiz / "sandbox",

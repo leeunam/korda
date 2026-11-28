@@ -93,6 +93,7 @@ class AmbienteSimulado:
     limite_rps: int = 20
     permitir_reservada: bool = False  # 03_reservada só para medição
     ate_dia: str | None = None  # data final inclusiva autorizada para este replay
+    inicio_ate: str | None = None  # começa com todos os dias até esta data (alternativa a dias_iniciais)
 
     def __post_init__(self) -> None:
         if self.empresa == EMPRESA_RESERVADA and not self.permitir_reservada:
@@ -138,6 +139,10 @@ class AmbienteSimulado:
             self._preparar()
             dias = self._dias_autorizados()
             n = self.dias_iniciais
+            if self.inicio_ate is not None:
+                if n is not None:
+                    raise ErroSimulado("use dias_iniciais ou inicio_ate, não os dois")
+                n = sum(1 for d in dias if d <= self.inicio_ate)
             if n is None:
                 n = len(dias) if self.ate_dia is not None else len(dias) - self.dias_para_replay
             if not 1 <= n <= len(dias):

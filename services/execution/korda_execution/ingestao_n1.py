@@ -52,8 +52,13 @@ def executar_ingestao(
     imagem: str = IMAGEM_PADRAO,
     limites: Limites = Limites(),
     timeout_s: int = 600,
+    inventario: bool = False,
 ) -> dict:
-    """Roda uma carga. Devolve {codigo, situacao, saida (última linha JSON), stderr, tempo_parede_s}."""
+    """Roda uma carga. Devolve {codigo, situacao, saida (última linha JSON), stderr, tempo_parede_s}.
+
+    `inventario=True` pede à ingestão o inventário das fontes antes da carga (`_inventario/`),
+    usado pela manutenção para achar tabelas novas.
+    """
     if os.getuid() == 0:
         raise ErroExecucaoIngestao("não rode o worker como root")
     if not imagem_existe(imagem):
@@ -72,6 +77,7 @@ def executar_ingestao(
         *opcoes_isolamento(limites, rede=credenciais["rede"]),
         "--env-file", env_file,
         "-e", "PYTHONPATH=/work/codigo:/opt/korda", "-e", "PYTHONDONTWRITEBYTECODE=1",
+        *(["-e", "KORDA_INVENTARIO=1"] if inventario else []),
         "--mount", f"type=bind,src={codigo},dst=/work/codigo,readonly",
         "--mount", f"type=bind,src={plano},dst=/work/plano/ingestao.json,readonly",
         "--mount", f"type=bind,src={entrega},dst=/work/entrega/cte,readonly",

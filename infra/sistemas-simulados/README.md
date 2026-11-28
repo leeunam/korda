@@ -53,6 +53,8 @@ Também genéricos e sintéticos, para demonstrar a manutenção da infra depois
 | Fonte atrasada | `avancar(atrasar={"tms"})` (`avancar --atrasar tms`; vale `erp`, `cte`, `tms`) | o relógio do replay avança, mas o sistema indicado fica no dia anterior; no próximo `avancar()` sem atraso ele alcança o relógio |
 | Fonte nova | `nova_tabela="ultimo"` ou uma data (`subir --nova-tabela ultimo`) | a partir do dia, o ERP ganha a tabela `erp_ocorrencias` (`cd_ocorr`, chave do pedido, `tp_ocorr` ∈ avaria/devolucao_parcial/recusa, `dt_ocorr`), uma a cada 7 pedidos emitidos desde o dia. A tabela só é criada (com `SELECT` para o usuário de leitura) quando o dia chega |
 
+Para reproduzir uma entrega anterior e só então liberar o dia novo, `AmbienteSimulado(..., inicio_ate="AAAA-MM-DD", ate_dia=<dia novo>)` sobe já com todos os dias até `inicio_ate`.
+
 `estado/estado.json` guarda `dia_atual` (o dia que o TMS serve), `relogio` (último dia liberado) e `sistemas` (dia de cada sistema). `erp_ocorrencias` não existe nas fontes geradas nem no gabarito: é um evento do replay, fora do plano aprovado de propósito.
 
 ### Comportamentos da API ([`tms_api.py`](korda_simulados/tms_api.py))

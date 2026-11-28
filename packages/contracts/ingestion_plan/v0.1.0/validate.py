@@ -61,6 +61,9 @@ def erros_semanticos(plano: dict) -> list[str]:
                 erros.append(f"{fid}.{o['name']}: per_day_min > per_day_max")
             if v["basis"] == "suposicao" and not abertas:
                 erros.append(f"{fid}.{o['name']}: volume suposto exige lacuna aberta na fonte")
+            novos = [n for alts in o.get("column_aliases", {}).values() for n in alts]
+            if len(novos) != len(set(novos)) or set(novos) & set(o.get("column_aliases", {})):
+                erros.append(f"{fid}.{o['name']}: column_aliases repete um nome novo ou troca uma coluna por outra conhecida")
 
         exigidos = {"completude", "idempotencia"}
         if incremental:

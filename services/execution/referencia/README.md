@@ -22,7 +22,9 @@ Cada execução é uma **carga**:
 
 - **Idempotência:** sem registro novo, sem arquivo novo e com o ERP igual, nada muda (`sem_novidades`).
 - **Resiliência:** novas tentativas conforme `resilience` do plano (motivos, espera e tempo limite; respeita `Retry-After`). Esgotado o limite, a saída é 1 e nada é gravado.
-- **Mudança de esquema:** coluna nova, ausente ou renomeada faz a ingestão parar sem gravar nada. Ela registra `_escalonamentos/<carga>.json` (esperado, recebido, novas, ausentes) e sai com 3. Nada é corrigido em silêncio.
+- **Mudança de esquema:** coluna nova, ausente ou renomeada faz a ingestão parar sem gravar nada. Ela registra `_escalonamentos/<carga>.json` (esperado, recebido, novas, ausentes e `perfis`: contagens de formato de cada coluna nova e ausente, sem valores, de [`perfil.py`](ingestao_n1/perfil.py)) e sai com 3. Nada é corrigido em silêncio.
+- **Renomeação declarada** (`column_aliases` no objeto, só em versão de plano gerada pela manutenção): se a única diferença for essa troca, a carga segue. A landing guarda a coluna com o nome recebido (a ingestão não renomeia), as cargas se unem por nome (`union_by_name`), `carga.json` registra `trocas_declaradas` e o manifesto leva `plano.column_aliases`.
+- **Inventário** (`KORDA_INVENTARIO=1`, pedido pela manutenção): antes da carga, grava `_inventario/<carga>.json` com as tabelas e colunas do ERP (inclusive fora do plano, sem ler os dados delas) e as pastas de entrega do CT-e. O TMS simulado não tem índice de recursos: um recurso novo da API não é detectado.
 - **Credenciais:** só por variáveis `KORDA_*` listadas em `credentials_env`. O worker as entrega por um `--env-file` temporário (0600).
 
 ## Landing

@@ -15,6 +15,7 @@ Segue a convenção do contrato de contexto (`packages/contracts/context/v0.1.0`
 | `objects[]` | tabela ou recurso: `locator` (tabela, recurso da API como `/entregas` ou padrão de arquivo), chave, volume esperado por dia (`evidencia`, `perfil_das_fontes` ou `suposicao`), colunas sensíveis (LGPD) e tratamento |
 | `resilience` | tentativas, espera entre elas, em que falhas tentar de novo e tempo limite por chamada |
 | `on_schema_change` | sempre `escalar`: mudança de esquema para a carga e pede decisão humana |
+| `objects[].column_aliases` | opcional, só em versão nova gerada pela manutenção: `{"coluna": ["novo_nome"]}`. Uma renomeação **declarada** deixa de escalar; a landing guarda o nome recebido e o consumo trata a troca. Nomes no padrão de identificador; um nome novo não se repete nem troca uma coluna por outra já conhecida (validador). Mudança compatível no contrato, que precisa de revisão do K01 |
 | `evidence_ids`, `gap_ids` | de onde vem cada decisão; o que a entrevista não cobre vira **lacuna**, não suposição |
 
 O plano também traz `gaps[]` (pergunta, bloqueante ou não, estado e papel responsável), `acceptance_tests[]` (completude, idempotência, incremental, resiliência e mudança de esquema, por fonte) e `limits.max_correction_attempts` (no máximo 3).

@@ -6,8 +6,8 @@ rateio por peso ou por volume e uma lista de tipos de viagem excluídos.
 """
 
 from collections import defaultdict
-import re
 import json
+import re
 import sys
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -102,12 +102,26 @@ def colunas_parquet(arquivo):
         return {linha[0] for linha in leitor.execute("describe select * from read_parquet(?)", [str(arquivo)]).fetchall()}
 
 
-def ler_parquet(arquivo, colunas, ausentes=()):
+IDENTIFICADOR = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+
+
+def _expressao(coluna, ausentes, alternativas):
+    """Coluna canônica, ou a troca declarada no plano (coalesce com o novo nome), ou nulo."""
+    nomes = ([] if coluna in ausentes else [coluna]) + list(alternativas.get(coluna, ()))
+    if not nomes:
+        return "null"
+    citados = [f'"{n}"' for n in nomes]
+    return citados[0] if len(citados) == 1 else f"coalesce({', '.join(citados)})"
+
+
+def ler_parquet(arquivo, colunas, ausentes=(), alternativas=None):
     import duckdb
 
+    alternativas = alternativas or {}
     with duckdb.connect(config={"threads": 1}) as leitor:
-        # As colunas são constantes deste módulo; o caminho entra como parâmetro. Opcionais ausentes viram nulo.
-        selecao = ", ".join("null" if c in ausentes else f'"{c}"' for c in colunas) if colunas else "1"
+        # As colunas são constantes deste módulo e as alternativas vêm do manifesto, validadas como
+        # identificadores presentes no arquivo; o caminho entra como parâmetro. Opcionais ausentes viram nulo.
+        selecao = ", ".join(_expressao(c, ausentes, alternativas) for c in colunas) if colunas else "1"
         cursor = leitor.execute(f"select {selecao} from read_parquet(?)", [str(arquivo)])
         while lote := cursor.fetchmany(1024):
             yield from lote
@@ -124,6 +138,15 @@ class Landing:
         if self.nivel == 1 and manifesto.get("plano", {}).get("company_id") != "01_demo":
             raise ValueError("layout do plano de ingestão incompatível com 01_demo")
         self.tabelas = manifesto["tabelas"]
+        # Trocas de nome declaradas no plano aprovado (manutenção): {"tms/x": {"coluna": ["novo"]}}.
+        self.aliases = (manifesto.get("plano") or {}).get("column_aliases") or {} if self.nivel else {}
+        if not isinstance(self.aliases, dict) or any(
+                not isinstance(trocas, dict) or any(
+                    not IDENTIFICADOR.fullmatch(c) or not isinstance(alts, list)
+                    or not all(isinstance(a, str) and IDENTIFICADOR.fullmatch(a) for a in alts)
+                    for c, alts in trocas.items())
+                for trocas in self.aliases.values()):
+            raise ValueError("column_aliases inválido no manifesto da landing")
         self.layout = self._reconhecer_layout()
         rej = manifesto["rejeitados"]
         if (rej["arquivo"] != "_rejeitados.parquet" or rej["linhas"] != 0
@@ -135,10 +158,20 @@ class Landing:
         if nome not in self.tabelas or self.tabelas[nome].get("arquivo") != nome + ".parquet":
             raise ValueError(f"tabela canônica ausente ou renomeada no manifesto: {nome}")
         presentes = colunas_parquet(arquivo_landing(self.raiz, nome + ".parquet"))
+        presentes |= set(self.alternativas(nome, presentes))  # a coluna renomeada conta como a canônica
         for chave, layout in LAYOUTS.items():
             if set(layout[nome]) - OPCIONAIS <= presentes:
                 return chave
         raise ValueError("layout de colunas da landing não reconhecido (conjuntos A e B)")
+
+    def alternativas(self, nome, presentes):
+        """Para cada coluna canônica, os novos nomes declarados que existem neste arquivo."""
+        saida = {}
+        for coluna, alts in self.aliases.get(nome, {}).items():
+            existentes = [a for a in alts if a in presentes]
+            if existentes:
+                saida[coluna] = existentes
+        return saida
 
     def campos(self, nome):
         return CAMPOS_CTE[nome] if nome.startswith("cte/") else LAYOUTS[self.layout][nome]
@@ -152,9 +185,14 @@ class Landing:
             meta = ("_origem", "_carga") if self.nivel else ("_arquivo", "_linha")
         caminho = arquivo_landing(self.raiz, nome + ".parquet")
         campos = self.campos(nome)
-        ausentes = (set(campos) & OPCIONAIS) - colunas_parquet(caminho)
+        presentes = colunas_parquet(caminho)
+        alternativas = self.alternativas(nome, presentes)
+        ausentes = set(campos) - presentes
+        obrigatorias = ausentes - OPCIONAIS - set(alternativas)
+        if obrigatorias:
+            raise ValueError(f"{nome}: colunas ausentes na landing: {sorted(obrigatorias)}")
         total = 0
-        for valores in ler_parquet(caminho, meta + campos, ausentes):
+        for valores in ler_parquet(caminho, meta + campos, ausentes, alternativas):
             total += 1
             yield valores[:len(meta)], valores[len(meta):]
         if total != self.tabelas[nome]["linhas"]:

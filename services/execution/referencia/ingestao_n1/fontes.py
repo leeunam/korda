@@ -92,6 +92,26 @@ def ler_erp(fonte: dict, tentativas: Tentativas) -> dict[str, tuple[list[str], l
     raise FalhaFonte("ERP indisponível")
 
 
+def inventariar_erp(fonte: dict) -> dict[str, list[str]]:
+    """Tabelas do schema público e suas colunas, inclusive as fora do plano (sem ler dados)."""
+    import psycopg
+
+    env = fonte["credentials_env"]
+    params = dict(host=_env("KORDA_ERP_HOST", env), port=_env("KORDA_ERP_PORTA", env),
+                  dbname=_env("KORDA_ERP_BANCO", env), user=_env("KORDA_ERP_USUARIO", env),
+                  password=_env("KORDA_ERP_SENHA", env), connect_timeout=int(fonte["resilience"]["timeout_seconds"]))
+    try:
+        with psycopg.connect(**params, options="-c default_transaction_read_only=on") as con:
+            saida: dict[str, list[str]] = {}
+            for tabela, coluna in con.execute(
+                    "select table_name, column_name from information_schema.columns "
+                    "where table_schema = 'public' order by table_name, ordinal_position").fetchall():
+                saida.setdefault(tabela, []).append(coluna)
+            return saida
+    except psycopg.OperationalError as e:
+        raise FalhaFonte(f"ERP indisponível para o inventário: {e}") from e
+
+
 # TMS ---------------------------------------------------------------------------------------
 
 def _get(url: str, token: str, res: dict, tentativas: Tentativas) -> dict:

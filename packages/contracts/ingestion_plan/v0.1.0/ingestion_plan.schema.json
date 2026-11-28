@@ -263,6 +263,22 @@
                       }
                     }
                   }
+                },
+                "column_aliases": {
+                  "type": "object",
+                  "description": "Opcional (manutenção): renomeações aceitas de colunas do objeto. Chave = coluna conhecida; valor = novos nomes que a substituem. A ingestão não renomeia: a landing guarda o nome recebido, e o consumo trata a troca. Só entra numa versão nova do plano, a partir de uma mudança detectada.",
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+                  },
+                  "additionalProperties": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+                    }
+                  }
                 }
               }
             }
