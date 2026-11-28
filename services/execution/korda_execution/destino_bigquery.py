@@ -122,14 +122,18 @@ class ClienteBigQuery:
         from google.api_core.exceptions import NotFound
         from google.cloud import bigquery
 
-        self.bq, self.NotFound = bigquery, NotFound
+        self.bq, self.NotFound, self.local = bigquery, NotFound, cfg.local
         self.cliente = bigquery.Client(project=cfg.projeto, location=cfg.local)
 
     def verificar_dataset(self, dataset: str) -> None:
         try:
-            self.cliente.get_dataset(dataset)
+            encontrado = self.cliente.get_dataset(dataset)
         except self.NotFound:
             raise ErroPublicacao(f"o dataset {dataset} não existe; crie-o no console do BigQuery") from None
+        # Carga com região diferente da do dataset volta como um 400 opaco ("Error: 3848323").
+        if (encontrado.location or "").lower() != self.local.lower():
+            raise ErroPublicacao(f"o dataset {dataset} está em {encontrado.location}, mas KORDA_BQ_LOCAL={self.local}; "
+                                 f"defina KORDA_BQ_LOCAL={encontrado.location}")
 
     def carregar(self, tabela: str, parquet: bytes, *, anexar: bool = False) -> int:
         modo = self.bq.WriteDisposition.WRITE_APPEND if anexar else self.bq.WriteDisposition.WRITE_TRUNCATE

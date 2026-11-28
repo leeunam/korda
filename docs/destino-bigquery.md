@@ -28,11 +28,11 @@ Na raiz do repositório:
 
 export KORDA_BQ_PROJETO=korda-demo-123456   # ID do projeto
 export KORDA_BQ_DATASET=korda_logistica
-export KORDA_BQ_LOCAL=US                     # a região do dataset
+export KORDA_BQ_LOCAL=US                     # exatamente a região do dataset (ex.: southamerica-east1)
 export GOOGLE_APPLICATION_CREDENTIALS=~/.config/korda/bq-operador.json   # só com conta de serviço
 ```
 
-Inicie o operador como em [Da entrevista à entrega no painel local](entrevista-planejamento-painel.md). Ao iniciar, ele confere o acesso ao dataset e informa: `Promoções do destino … também publicam em BigQuery …`. Credencial, permissão ou dataset errado interrompem a inicialização com a causa.
+Inicie o operador como em [Da entrevista à entrega no painel local](entrevista-planejamento-painel.md). Ao iniciar, ele confere o acesso ao dataset e informa: `Promoções do destino … também publicam em BigQuery …`. Credencial, permissão, dataset inexistente ou região diferente da do dataset interrompem a inicialização com a causa. Com `gcloud auth application-default login`, rode também `gcloud auth application-default set-quota-project <ID do projeto>`.
 
 No painel, a aprovação 2 mostra **Onde a entrega será publicada**. Depois de **Promover entrega**, o painel mostra as tabelas, as linhas conferidas e o link **Abrir dataset**.
 

@@ -84,6 +84,9 @@ export function OperatorPanel() {
   const [erro, informarErro] = useState("");
   const [ocupado, marcar] = useState(false);
   const emCurso = useRef(false);
+  const alerta = useRef<HTMLParagraphElement>(null);
+  // O alerta fica no topo; a ação que falhou costuma estar no fim da página (ex.: Promover entrega).
+  useEffect(() => { if (erro) alerta.current?.scrollIntoView({ block: "center" }); }, [erro]);
   const geracao = useRef(0);
 
   const base = projeto ? caminhoProjeto(projeto.project_id) : "";
@@ -165,7 +168,7 @@ export function OperatorPanel() {
           <input value={id} onChange={e => mudarId(e.target.value)} required maxLength={128} placeholder="ID da entrevista" autoComplete="off" />
         </label><button className="op-primary" disabled={ocupado || !id.trim()}>Abrir projeto</button></form>
       </section>
-      {erro && <p className="op-error" role="alert">{erro}</p>}
+      {erro && <p className="op-error" role="alert" ref={alerta}>{erro}</p>}
       {projeto && <div className="op-grid"><section className="op-card">
         <div className="op-row"><h2>Descoberta</h2><button className="op-refresh" disabled={ocupado}
           onClick={() => void agir(async () => mostrar(await consultar<Projeto>(base)))}><ArrowPathIcon />Atualizar projeto</button></div>
