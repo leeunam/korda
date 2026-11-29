@@ -133,6 +133,13 @@ class Pipeline:
                                 "o operador precisa resolver a entrada pendente.")
                         stop = True
                     except (PermanentChannelError, ModelError, ValueError, ValidationError) as exc:
+                        fields = {"base_revision", "claims", "entities", "relations",
+                                  "gaps", "confirm_claim_ids"}
+                        details = [{"field": e["loc"][0] if e["loc"] and e["loc"][0] in fields
+                                    else "<context>", "type": e["type"]}
+                                   for e in exc.errors()[:20]] if isinstance(exc, ValidationError) else []
+                        logger.warning("input_failed project=%s input=%s error_type=%s validation=%s",
+                                       project_id, row["id"], type(exc).__name__, details)
                         session.mark_input(row["id"], "failed", error=type(exc).__name__)
                         self._notice(session, row, "Não consegui validar sua resposta. "
                             "Envie a informação por texto ou peça ao operador para verificar a pendência.")

@@ -89,6 +89,9 @@ solicita propostas ao organizador e valida citações/referências antes de grav
 O entrevistador usa lacunas atuais; a aplicação escolhe o fato e papel a confirmar.
 Uma resposta como confirmo vincula apenas o desafio enviado ao participante.
 Uma fala anterior à pergunta não a confirma, mesmo recebida depois por webhook.
+Uma confirmação textual isolada de um único desafio é aplicada pelo backend sem
+chamar o organizador. Papéis autorizados, estado da afirmação e evidências continuam
+sendo validados; ressalvas, correções, áudio ou desafios ambíguos seguem pelo organizador.
 
 Configure CONTEXT_ORGANIZER_MODEL para Sonnet 5.5 e CONTEXT_INTERVIEWER_MODEL para
 Haiku 5.5 usando IDs disponíveis no gateway. Não há substituição silenciosa.

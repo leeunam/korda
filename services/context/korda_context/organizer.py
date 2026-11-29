@@ -410,8 +410,16 @@ class Organizer:
                  participant: dict, required_topics: dict[str, str],
                  pending_confirmation_ids: tuple[str, ...] | list[str] = (), **metadata) -> ContextDocument:
         question_topic = metadata.pop("question_topic", None)
-        proposal = self.propose(context, text, participant, pending_confirmation_ids,
-                                question_topic=question_topic,
-                                correction_input_ids=metadata.get("correction_input_ids", ()))
+        if (metadata.get("input_kind", "text") == "text"
+                and not metadata.get("correction_input_ids")
+                and explicit_confirmation(text, len(pending_confirmation_ids))):
+            # Authority, evidence and claim state are still checked by apply_proposal.
+            document = ContextDocument.model_validate(context)
+            proposal = Proposal(base_revision=document.revision,
+                                confirm_claim_ids=list(pending_confirmation_ids))
+        else:
+            proposal = self.propose(context, text, participant, pending_confirmation_ids,
+                                    question_topic=question_topic,
+                                    correction_input_ids=metadata.get("correction_input_ids", ()))
         return apply_proposal(context, input_id, text, participant, proposal, required_topics,
                               pending_confirmation_ids, **metadata)
