@@ -17,7 +17,7 @@ class Settings(BaseModel):
     llm_url: str = "https://api.feita.ai/gateway/v1"
     interviewer_model: str = ""
     organizer_model: str = ""
-    llm_reasoning_effort: Literal["", "low", "medium", "high"] = ""
+    llm_reasoning_effort: Literal["", "none", "low", "medium", "high"] = ""
     media_dir: Path = Path("/var/lib/korda/media")
     real_providers: bool = False
     max_llm_calls_per_project: int = Field(default=120, ge=1, le=1000)

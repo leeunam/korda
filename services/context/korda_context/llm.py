@@ -19,7 +19,7 @@ class JsonModel:
                  client: httpx.Client | None = None):
         if not model:
             raise ValueError("Identificador do modelo deve ser explícito")
-        if reasoning_effort not in ("", "low", "medium", "high"):
+        if reasoning_effort not in ("", "none", "low", "medium", "high"):
             raise ValueError("Nível de raciocínio inválido")
         self.client = client or httpx.Client(timeout=90, follow_redirects=False)
         self.api_key, self.base_url, self.model = api_key, base_url.rstrip("/"), model
@@ -35,7 +35,9 @@ class JsonModel:
             {"role": "user", "content": data}],
             "max_tokens": self.max_tokens, "temperature": 0,
             "response_format": {"type": "json_object"}}
-        if self.reasoning_effort:
+        if self.reasoning_effort == "none":
+            payload["reasoning"] = {"enabled": False}
+        elif self.reasoning_effort:
             payload["reasoning_effort"] = self.reasoning_effort
         try:
             response = self.client.post(self.base_url + "/chat/completions",

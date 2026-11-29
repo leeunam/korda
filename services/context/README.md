@@ -102,12 +102,16 @@ faz uma chamada sintética por modelo e pode gerar custo. CONTEXT_REAL_PROVIDERS
 Os modelos são configuráveis, sem fallback automático. Para a demo com os créditos
 exclusivos do Feita, foi autorizada a troca dos dois modelos para
 `deepseek/deepseek-v4.1-flash-1017`. O catálogo desse modelo no Feita documenta
-`reasoning_effort`: configure `CONTEXT_LLM_REASONING_EFFORT=low` para testar
-menor esforço de raciocínio. O ensaio atual usa `CONTEXT_MAX_OUTPUT_TOKENS=6000`;
-os limites anteriores de 1800 e 3600 apresentaram truncamento no fluxo real.
+`reasoning_effort`. Para o ensaio atual, configure
+`CONTEXT_LLM_REASONING_EFFORT=none`: o cliente envia
+`reasoning: {"enabled": false}` e omite `reasoning_effort`, reproduzindo a
+chamada validada no Feita com zero tokens de raciocínio. `low` reduz o esforço,
+mas não desativa o modo; houve truncamento mesmo com 6000 tokens de saída.
+O ensaio mantém `CONTEXT_MAX_OUTPUT_TOKENS=6000`.
 Vazio omite o parâmetro e preserva o comportamento anterior. O orçamento de saída
 inclui raciocínio; respostas truncadas continuam sendo rejeitadas.
-O efeito do nível escolhido e a qualidade do contexto exigem validação real.
+O teste isolado com `none` validou o contrato da entrada bloqueada; estabilidade
+da entrevista completa e qualidade do contexto continuam exigindo avaliação real.
 
 O organizador recebe uma projeção da revisão: fatos dos tópicos relacionados à
 pergunta e ao texto atual, confirmações pendentes, correções de transcrição e
