@@ -15,6 +15,7 @@ Segue a convenção do contrato de contexto (`packages/contracts/context/v0.1.0`
 | `objects[]` | tabela ou recurso: `locator` (tabela, recurso da API como `/entregas` ou padrão de arquivo), chave, volume esperado por dia (`evidencia`, `perfil_das_fontes` ou `suposicao`), colunas sensíveis (LGPD) e tratamento |
 | `resilience` | tentativas, espera entre elas, em que falhas tentar de novo e tempo limite por chamada |
 | `on_schema_change` | sempre `escalar`: mudança de esquema para a carga e pede decisão humana |
+| `objects[].column_aliases` | opcional, só em versão nova gerada pela manutenção: `{"coluna": ["novo_nome"]}`. Uma renomeação **declarada** deixa de escalar; a landing guarda o nome recebido e o consumo trata a troca. Nomes no padrão de identificador; um nome novo não se repete nem troca uma coluna por outra já conhecida (validador). Mudança compatível no contrato, que precisa de revisão do K01 |
 | `evidence_ids`, `gap_ids` | de onde vem cada decisão; o que a entrevista não cobre vira **lacuna**, não suposição |
 
 O plano também traz `gaps[]` (pergunta, bloqueante ou não, estado e papel responsável), `acceptance_tests[]` (completude, idempotência, incremental, resiliência e mudança de esquema, por fonte) e `limits.max_correction_attempts` (no máximo 3).
@@ -58,4 +59,4 @@ python3 packages/contracts/ingestion_plan/v0.1.0/validate.py packages/contracts/
 O [plano v0.2.0](../../plan/v0.2.0/README.md) incorpora a seção integral de N1. A primeira aprovação cobre o hash da proposta e a janela.
 
 - A evidência `ev-fontes` só confirma quais sistemas existem. Método, frequência e latência ainda são lacunas abertas nos exemplos.
-- O contrato de contexto fixa `freight_link` com os nomes de coluna da 01. Para a 02 e a 03, o vínculo entre fontes precisa ser descrito por empresa; isso fica para alinhar com o Marcus.
+- O contrato de contexto aceita dois valores de `freight_link`: os nomes de coluna da 01 (conjunto A) e os da 02 (conjunto B), desde 28/11/2026. A 03 e um vínculo descrito livremente por empresa ainda ficam para alinhar com o Marcus.

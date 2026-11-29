@@ -47,6 +47,19 @@ MODELOS_DEMO = (
     "models/prata_ctes.sql", "models/prata_rateios.sql", "models/ouro_por_pedido.sql",
     "models/ouro_por_viagem.sql", "models/ouro_kpis.sql",
 )
+# Datasets sintéticos que o worker sabe executar. O 03 é reservado para medição.
+DATASETS_EXECUTAVEIS = ("01_demo", "02_variacao")
+# Ligações entre sistemas com os nomes de coluna de cada layout (conjunto A na 01, B na 02).
+JOINS_POR_DATASET = {
+    "02_variacao": {
+        "TMS.nr_ped = ERP.cd_ped": "TMS.PEDIDO = ERP.NUM_PEDIDO",
+        "ERP.ch_nfe = CT-e.infNFe/chave": "ERP.CHAVE_NF = CT-e.infNFe/chave",
+        "entrega.id_viag = viagem.id_viag": "entrega.NUM_ROMANEIO = viagem.NUM_ROMANEIO",
+        "viagem.id_veic = veiculo.id_veic": "viagem.COD_VEIC = veiculo.COD_VEIC",
+    },
+}
+CONTEXTOS_DATASET = {("demo-01", "ctx-demo-01"): "01_demo", ("demo-02", "ctx-demo-02"): "02_variacao"}
+
 CAMPOS_CONTEXTO = (
     "project_id", "context_id", "synthetic", "last_processed_turn_id",
     "sources", "evidence", "source_profile", "rules", "gaps",
@@ -120,8 +133,11 @@ def _montar(contexto, destino, custo, dataset, ingestao=None, *, glob_legado=Fal
         bloqueios = [g["id"] for g in contexto["gaps"]
                      if g["blocking"] and g["state"] != "respondida" and nome in g["affected_metrics"]]
         regras = [r for r, afetadas in contrato_contexto.RULE_METRICS.items() if nome in afetadas]
+        definicao = copy.deepcopy(definicao)
+        troca = JOINS_POR_DATASET.get(dataset, {})
+        definicao["joins"] = [troca.get(j, j) for j in definicao["joins"]]
         metricas[nome] = {
-            **copy.deepcopy(definicao), "rule_keys": regras, "blocking_gaps": bloqueios,
+            **definicao, "rule_keys": regras, "blocking_gaps": bloqueios,
             "state": "bloqueada" if bloqueios else "planejada",
         }
         tarefas.append({
@@ -134,7 +150,7 @@ def _montar(contexto, destino, custo, dataset, ingestao=None, *, glob_legado=Fal
         schema_version="0.1.0", context_revision=contexto["revision"], context_state=contexto["state"],
         state="aguardando_aprovacao" if contexto["state"] == "pronto_para_planejamento" else "rascunho",
         metrics=metricas, tasks=tarefas, dataset=dataset,
-        editable_models=modelos if dataset == "01_demo" else [],
+        editable_models=modelos if dataset in DATASETS_EXECUTAVEIS else [],
         period="Lote sintético de fontes autorizado para a execução inteira, sem recorte adicional de datas.",
         limits={"max_repair_attempts_per_step": 3}, destination=destino, cost_estimate_brl_cents=custo,
     )
@@ -155,7 +171,7 @@ def _montar(contexto, destino, custo, dataset, ingestao=None, *, glob_legado=Fal
         )
         plano["schema_version"] = VERSAO_PLANO
         plano["ingestion"] = ingestao
-        plano["editable_models"] = list(MODELOS_DEMO) if dataset == "01_demo" else []
+        plano["editable_models"] = list(MODELOS_DEMO) if dataset in DATASETS_EXECUTAVEIS else []
         proposta = ingestao["proposal"]
         if proposta is not None and proposta["state"] != "pronto_para_aprovacao":
             plano["state"] = "rascunho"
@@ -207,8 +223,8 @@ def gerar_plano(contexto, *, destino=None, custo_estimado_centavos=None, dataset
             raise ContextoPendente(diagnostico)
         contexto = diagnostico["contexto_planejamento"]
     contrato_contexto.validate_context(contexto)
-    if dataset is None and (contexto["project_id"], contexto["context_id"]) == ("demo-01", "ctx-demo-01"):
-        dataset = "01_demo"
+    if dataset is None:
+        dataset = CONTEXTOS_DATASET.get((contexto["project_id"], contexto["context_id"]))
     ingestao = {
         "level": nivel_ingestao,
         "window": {"kind": "full_batch"} if janela_ingestao is None else copy.deepcopy(janela_ingestao),
@@ -242,6 +258,40 @@ def anexar_construcao(plano, construcao):
     anexado = _com_construcao(plano, construcao)
     validar_plano(anexado)
     return anexado
+
+
+def versao_de_manutencao(plano, *, as_of, aliases=None, nota=None):
+    """Nova versão de um plano N1 aprovado, gerada pela manutenção (sem LLM e sem mudar regras).
+
+    Muda só o que não exige conhecimento de negócio: a janela simulada (`as_of`), as
+    renomeações de coluna aceitas (`aliases` = {"tms/tms_entregas": {"dt_baixa": ["dt_baixa_v2"]}})
+    e uma nota no fim do documento de construção. Métricas, regras, tarefas, lacunas, modelos
+    e destino saem do mesmo `_montar` do plano original; o registro confere isso de novo.
+    """
+    validar_plano(plano)
+    ingestao = copy.deepcopy(plano.get("ingestion"))
+    if not ingestao or ingestao["level"] != "n1" or ingestao["window"]["kind"] != "simulated_as_of":
+        raise ValueError("a manutenção em replay exige um plano N1 com janela simulated_as_of")
+    ingestao["window"] = {"kind": "simulated_as_of", "as_of": as_of}
+    proposta = ingestao["proposal"]
+    objetos = {f"{f['system']}/{o['name']}": o for f in proposta["sources"] for o in f["objects"]}
+    for chave, trocas in (aliases or {}).items():
+        if chave not in objetos:
+            raise ValueError(f"objeto de ingestão desconhecido para a renomeação: {chave}")
+        atuais = objetos[chave].setdefault("column_aliases", {})
+        for coluna, novos in trocas.items():
+            atuais[coluna] = sorted(set(atuais.get(coluna, [])) | set(novos))
+    ingestao["proposal_sha256"] = _versao(proposta)
+    contexto = {chave: plano[chave] for chave in CAMPOS_CONTEXTO}
+    contexto.update(schema_version=VERSAO_CONTEXTO, revision=plano["context_revision"], state=plano["context_state"])
+    novo = _montar(contexto, plano["destination"], plano["cost_estimate_brl_cents"], plano["dataset"], ingestao)
+    if "construction" in plano:
+        construcao = copy.deepcopy(plano["construction"])
+        if nota:
+            construcao["document"] = construcao["document"].rstrip() + "\n\n" + nota.strip() + "\n"
+        novo = _com_construcao(novo, construcao)
+    validar_plano(novo)
+    return novo
 
 
 def validar_plano(plano):

@@ -63,7 +63,8 @@ def _campos(claim):
 
 def _valor_compativel(chave, valor):
     if chave in CAMPOS_PERFIL:
-        return valor == PERFIL[chave]["const"]
+        aceitos = PERFIL[chave].get("enum") or [PERFIL[chave]["const"]]
+        return valor in aceitos
     # Reaproveita os tipos/enumerações do contrato P1 sem replicar o vocabulário.
     schema = contrato_contexto.SCHEMA["properties"]["rules"]["properties"][chave]["allOf"][1]
     return valor is not None and contrato_contexto.VALIDATOR.evolve(schema=schema).is_valid({"value": valor})

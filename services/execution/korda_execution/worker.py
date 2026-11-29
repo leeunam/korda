@@ -20,6 +20,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from services.planning.korda_planning import validar_plano
+from services.planning.korda_planning.plano import DATASETS_EXECUTAVEIS
 
 from . import caminhos
 from .artefatos import capturar, capturar_infra
@@ -84,8 +85,8 @@ def _snapshot(fontes: Path, destino: Path) -> None:
 
 def _validar_parametros(plano: dict, run_id: str) -> None:
     validar_plano(plano)
-    if plano["state"] != "aguardando_aprovacao" or plano["dataset"] != "01_demo":
-        raise FalhaExecucao("o worker exige um plano completo para o lote sintético 01_demo")
+    if plano["state"] != "aguardando_aprovacao" or plano["dataset"] not in DATASETS_EXECUTAVEIS:
+        raise FalhaExecucao("o worker exige um plano completo para um lote sintético executável (01_demo ou 02_variacao)")
     if not isinstance(run_id, str) or not ID_LOCAL.fullmatch(run_id):
         raise FalhaExecucao("run_id exige um identificador local de até 64 caracteres")
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}", plano["destination"] or ""):
@@ -239,10 +240,12 @@ def _preservar_modelos(sandbox, plano, revisao, eventos) -> None:
 
 
 def executar(registro, plano, run_id, *, raiz: Path, fontes: Path, cfg: ConfigHarness | None = None,
-             cliente_llm=None) -> dict:
+             cliente_llm=None, eventos_replay: dict | None = None, permitir_janela_parcial: bool = False) -> dict:
     """Processa a landing autorizada, chama o harness para construir, congela o resultado e monta a entrega.
 
     `cliente_llm` só existe para testes (executor `falso`, com respostas roteiradas).
+    `eventos_replay` e `permitir_janela_parcial` são da manutenção em replay sintético
+    (`manutencao.py`): a entrega vai até `as_of`, sem gabarito por período.
     """
     cfg = cfg or ConfigHarness.de_ambiente()
     _validar_parametros(plano, run_id)
@@ -279,8 +282,9 @@ def executar(registro, plano, run_id, *, raiz: Path, fontes: Path, cfg: ConfigHa
             snapshot.mkdir()
             _snapshot(Path(fontes), snapshot)
             verificar_ativa()
-            _landing, publicas, janela = preparar_lote(plano, snapshot, temporario, revisao, eventos, verificar_ativa)
-            if janela and janela[0] != janela[1]:
+            _landing, publicas, janela = preparar_lote(plano, snapshot, temporario, revisao, eventos, verificar_ativa,
+                                                       eventos_replay=eventos_replay)
+            if janela and janela[0] != janela[1] and not permitir_janela_parcial:
                 raise FalhaExecucao("a janela parcial requer uma avaliação específica para o período")
             verificar_ativa()
             sandbox = LocalDockerSandbox(run_id, PROJETO, publicas, raiz_runs=raiz / "sandbox",

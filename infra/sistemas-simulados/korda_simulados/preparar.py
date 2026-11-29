@@ -10,6 +10,11 @@ Lê os CSV e XML gerados e o `empresa.yaml` (o cliente conhece o próprio sistem
     saida/dias/<AAAA-MM-DD>/erp/<t>.csv    linhas do ERP já tipadas (ISO, ponto decimal) para o COPY
     saida/dias/<AAAA-MM-DD>/tms/<t>.jsonl  registros da API com `atualizado_em`
     saida/dias/<AAAA-MM-DD>/cte/*.xml      cópia byte a byte dos XML do dia
+
+Eventos opcionais do "dia seguinte" (manutenção em replay, sempre sintéticos):
+- `mudanca`/`renomear`: uma coluna da API do TMS muda de nome a partir de um dia;
+- `nova_tabela`: a partir de um dia, o ERP ganha a tabela `erp_ocorrencias` (fora do plano),
+  derivada dos pedidos de forma determinística. Ela só é criada no banco quando o dia chega.
 """
 
 from __future__ import annotations
@@ -45,8 +50,19 @@ def _dia_cte(xml: bytes) -> str:
     raise ErroEsquema("XML sem dhEmi nem dhEvento")
 
 
+TABELA_NOVA = "erp_ocorrencias"
+TIPOS_OCORRENCIA = ("avaria", "devolucao_parcial", "recusa")
+
+
+def _dia_do_evento(valor: str, todos_dias: list[str], nome: str) -> str:
+    dia = todos_dias[-1] if valor == "ultimo" else valor
+    if dia not in todos_dias:
+        raise ErroEsquema(f"dia {nome} fora do período: {dia}")
+    return dia
+
+
 def preparar(fontes: Path, empresa_yaml: Path, saida: Path, mudanca: str | None = "ultimo",
-             renomear: str | None = None) -> dict:
+             renomear: str | None = None, nova_tabela: str | None = None) -> dict:
     cfg = yaml.safe_load(empresa_yaml.read_text(encoding="utf-8"))
     fmt = cfg["formato"]
     sep = fmt["csv"]["separador"]
@@ -128,11 +144,34 @@ def preparar(fontes: Path, empresa_yaml: Path, saida: Path, mudanca: str | None 
         tabela, logica = "tms_entregas", "dt_realizada"
         coluna = fis(tabela, logica)
         novo = renomear or f"{coluna}_v2"
-        a_partir_de = todos_dias[-1] if mudanca == "ultimo" else mudanca
-        if a_partir_de not in todos_dias:
-            raise ErroEsquema(f"dia da mudança fora do período: {a_partir_de}")
+        a_partir_de = _dia_do_evento(mudanca, todos_dias, "da mudança")
         mudanca_esquema = {"sistema": "tms", "tabela": tabela, "coluna": coluna, "novo_nome": novo,
                            "a_partir_de": a_partir_de}
+
+    # 5) Fonte nova (genérica): uma tabela de ocorrências no ERP a partir de um dia. Uma linha a
+    # cada 7 pedidos emitidos desde esse dia (em ordem); o tipo gira pela chave. Fica fora do DDL inicial.
+    tabela_nova = None
+    if nova_tabela:
+        a_partir_de = _dia_do_evento(nova_tabela, todos_dias, "da fonte nova")
+        chave_pedido = fis("erp_pedidos", "id")
+        colunas = [["cd_ocorr", "integer"], [chave_pedido, "integer"], ["tp_ocorr", "text"], ["dt_ocorr", "date"]]
+        por_dia = defaultdict(list)
+        _, pedidos, _ = tabelas["erp_pedidos"]
+        elegiveis = sorted((d, int(r[chave_pedido])) for r, d in zip(pedidos, dias_registro["erp_pedidos"])
+                           if d >= a_partir_de)
+        for i, (d, chave) in enumerate(elegiveis):
+            if i % 7 == 0:
+                por_dia[d].append([str(chave * 10), str(chave), TIPOS_OCORRENCIA[chave % 3], d])
+        for d, regs in por_dia.items():
+            destino = saida / "dias" / d / "erp" / f"{TABELA_NOVA}.csv"
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            with destino.open("w", encoding="utf-8", newline="") as f:
+                w = csv.writer(f, lineterminator="\n")
+                w.writerow([c for c, _ in colunas])
+                w.writerows(sorted(regs, key=lambda x: int(x[0])))
+            contagens["erp"][TABELA_NOVA][d] = len(regs)
+        catalogo_erp[TABELA_NOVA] = {"colunas": colunas, "chave": "cd_ocorr", "a_partir_de": a_partir_de}
+        tabela_nova = {"sistema": "erp", "tabela": TABELA_NOVA, "a_partir_de": a_partir_de}
 
     catalogo = {
         "rotulo": ROTULO,
@@ -143,6 +182,7 @@ def preparar(fontes: Path, empresa_yaml: Path, saida: Path, mudanca: str | None 
         "tms": catalogo_tms,
         "campo_atualizacao": CAMPO_ATUALIZACAO,
         "mudanca_esquema": mudanca_esquema,
+        "tabela_nova": tabela_nova,
         "contagens": {k: (dict(v) if k == "cte" else {t: dict(x) for t, x in v.items()})
                       for k, v in contagens.items()},
     }
@@ -159,14 +199,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--saida", type=Path, required=True)
     p.add_argument("--mudanca", default="ultimo", help="dia da mudança de esquema (AAAA-MM-DD), 'ultimo' ou 'nenhuma'")
     p.add_argument("--renomear", default=None, help="novo nome da coluna (padrão: <coluna>_v2)")
+    p.add_argument("--nova-tabela", default=None,
+                   help=f"dia (AAAA-MM-DD) ou 'ultimo' em que o ERP ganha {TABELA_NOVA}; padrão: nunca")
     a = p.parse_args(argv)
     try:
-        cat = preparar(a.fontes, a.empresa, a.saida, None if a.mudanca == "nenhuma" else a.mudanca, a.renomear)
+        cat = preparar(a.fontes, a.empresa, a.saida, None if a.mudanca == "nenhuma" else a.mudanca, a.renomear,
+                       a.nova_tabela)
     except ErroEsquema as e:
         print(f"preparo recusado: {e}", file=sys.stderr)
         return 1
     print(json.dumps({"dias": len(cat["dias"]), "primeiro": cat["dias"][0], "ultimo": cat["dias"][-1],
-                      "mudanca_esquema": cat["mudanca_esquema"]}, ensure_ascii=False))
+                      "mudanca_esquema": cat["mudanca_esquema"], "tabela_nova": cat["tabela_nova"]},
+                     ensure_ascii=False))
     return 0
 
 

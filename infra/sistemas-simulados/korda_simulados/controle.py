@@ -7,6 +7,8 @@ Um ambiente = uma empresa + uma rede Docker interna (`--internal`, sem internet)
     cte   pasta de entrega por dia em runs/sim-<id>/entrega/cte/<AAAA-MM-DD>/ (estilo SFTP)
 
 O replay começa com N dias carregados; `avancar()` libera o dia seguinte nos três sistemas.
+`avancar(atrasar={"tms"})` segura os sistemas indicados (fonte atrasada); eles alcançam o
+relógio do replay no próximo `avancar()` sem atraso. O "relógio" é o último dia liberado.
 Credenciais são geradas na subida, ficam em runs/sim-<id>/credenciais.json (0600, fora do Git)
 e nunca devem entrar no contexto de um LLM.
 
@@ -43,6 +45,9 @@ USUARIO_LEITURA = "korda_leitura"
 BANCO = "erp"
 
 
+SISTEMAS = ("erp", "cte", "tms")  # ordem de liberação: o TMS por último
+
+
 class ErroSimulado(RuntimeError):
     pass
 
@@ -68,6 +73,11 @@ def _ident(nome: str) -> str:
     return '"' + nome.replace('"', '""') + '"'
 
 
+def _ddl(tabela: str, info: dict) -> str:
+    cols = ", ".join(f"{_ident(c)} {t}" for c, t in info["colunas"])
+    return f"CREATE TABLE {_ident(tabela)} ({cols}, PRIMARY KEY ({_ident(info['chave'])}));"
+
+
 @dataclass
 class AmbienteSimulado:
     empresa: str
@@ -77,10 +87,13 @@ class AmbienteSimulado:
     dias_iniciais: int | None = None  # padrão: todos menos os `dias_para_replay` finais
     dias_para_replay: int = 1  # quantos dias finais ficam para avancar() ("chega o dia N+1")
     mudanca: str | None = "ultimo"  # dia da mudança de esquema; None desliga
+    renomear: str | None = None  # novo nome da coluna (padrão: <coluna>_v2)
+    nova_tabela: str | None = None  # dia (ou "ultimo") em que o ERP ganha erp_ocorrencias; None desliga
     falhas: dict | None = None
     limite_rps: int = 20
     permitir_reservada: bool = False  # 03_reservada só para medição
     ate_dia: str | None = None  # data final inclusiva autorizada para este replay
+    inicio_ate: str | None = None  # começa com todos os dias até esta data (alternativa a dias_iniciais)
 
     def __post_init__(self) -> None:
         if self.empresa == EMPRESA_RESERVADA and not self.permitir_reservada:
@@ -92,7 +105,8 @@ class AmbienteSimulado:
         self.c_erp = f"korda-sim-{self.sim_id}-erp"
         self.c_tms = f"korda-sim-{self.sim_id}-tms"
         self.catalogo: dict | None = None
-        self.dia_atual: str | None = None
+        self.dia_atual: str | None = None  # relógio do replay: último dia liberado
+        self.dia_sistema: dict[str, str | None] = {s: None for s in SISTEMAS}
         self.credenciais: dict = {}
 
     # Caminhos
@@ -125,6 +139,10 @@ class AmbienteSimulado:
             self._preparar()
             dias = self._dias_autorizados()
             n = self.dias_iniciais
+            if self.inicio_ate is not None:
+                if n is not None:
+                    raise ErroSimulado("use dias_iniciais ou inicio_ate, não os dois")
+                n = sum(1 for d in dias if d <= self.inicio_ate)
             if n is None:
                 n = len(dias) if self.ate_dia is not None else len(dias) - self.dias_para_replay
             if not 1 <= n <= len(dias):
@@ -154,6 +172,10 @@ class AmbienteSimulado:
         argv += [IMAGEM_SIM, "python", "-m", "korda_simulados.preparar",
                  "--fontes", "/work/fontes", "--empresa", "/work/empresa.yaml", "--saida", "/work/saida",
                  "--mudanca", self.mudanca or "nenhuma"]
+        if self.renomear:
+            argv += ["--renomear", self.renomear]
+        if self.nova_tabela:
+            argv += ["--nova-tabela", self.nova_tabela]
         _docker(*argv, timeout=600)
         self.catalogo = json.loads((self.dir_preparo / "catalogo.json").read_text(encoding="utf-8"))
 
@@ -194,8 +216,8 @@ class AmbienteSimulado:
             time.sleep(0.5)
         ddl = []
         for tabela, info in self.catalogo["erp"].items():
-            cols = ", ".join(f"{_ident(c)} {t}" for c, t in info["colunas"])
-            ddl.append(f"CREATE TABLE {_ident(tabela)} ({cols}, PRIMARY KEY ({_ident(info['chave'])}));")
+            if "a_partir_de" not in info:  # tabela nova: só existe quando o dia dela chega
+                ddl.append(_ddl(tabela, info))
         senha = self.credenciais["erp"]["senha"]
         ddl += [
             f"CREATE ROLE {USUARIO_LEITURA} LOGIN PASSWORD '{senha}';",
@@ -230,13 +252,18 @@ class AmbienteSimulado:
             time.sleep(0.3)
 
     def _gravar_estado(self, dia: str | None) -> None:
+        """`dia_atual` é o dia que o TMS serve (lido pela API); `relogio` e `sistemas`, o replay."""
         tmp = self.dir_estado / ".estado.json.tmp"
-        tmp.write_text(json.dumps({"dia_atual": dia}), encoding="utf-8")
+        dados = {"dia_atual": dia, "relogio": self.dia_atual, "sistemas": self.dia_sistema}
+        tmp.write_text(json.dumps(dados), encoding="utf-8")
         os.replace(tmp, self.dir_estado / "estado.json")
 
-    def _liberar(self, dia: str) -> None:
+    def _liberar_erp(self, dia: str) -> None:
         base = self.dir_preparo / "dias" / dia
         for tabela, info in self.catalogo["erp"].items():
+            if info.get("a_partir_de") == dia:  # a fonte nova aparece no banco neste dia
+                self._psql_admin(_ddl(tabela, info)
+                                 + f"\nGRANT SELECT ON {_ident(tabela)} TO {USUARIO_LEITURA};")
             arq = base / "erp" / f"{tabela}.csv"
             if arq.is_file():
                 cols = ", ".join(_ident(c) for c, _ in info["colunas"])
@@ -244,13 +271,34 @@ class AmbienteSimulado:
                         "-v", "ON_ERROR_STOP=1", "-q", "-c",
                         f"\\copy {_ident(tabela)} ({cols}) FROM STDIN WITH (FORMAT csv, HEADER true)",
                         entrada=arq.read_bytes(), timeout=300)
+
+    def _liberar_cte(self, dia: str) -> None:
+        base = self.dir_preparo / "dias" / dia
         if (base / "cte").is_dir():
             destino = self.dir_entrega / "cte" / dia
             destino.mkdir(parents=True, exist_ok=True)
             for xml in sorted((base / "cte").iterdir()):
                 shutil.copyfile(xml, destino / xml.name)
-        self._gravar_estado(dia)  # por último: o TMS libera o dia depois do ERP e do CT-e
+
+    def _liberar(self, dia: str, atrasar: frozenset[str] = frozenset()) -> None:
+        """Avança o relógio até `dia`; cada sistema não atrasado alcança o relógio."""
+        desconhecidos = set(atrasar) - set(SISTEMAS)
+        if desconhecidos:
+            raise ErroSimulado(f"sistemas desconhecidos para atraso: {sorted(desconhecidos)}")
+        dias = self.catalogo["dias"]
         self.dia_atual = dia
+        for sistema in SISTEMAS:  # o TMS por último: libera o dia depois do ERP e do CT-e
+            if sistema in atrasar:
+                continue
+            ultimo = self.dia_sistema[sistema]
+            for d in dias:
+                if (ultimo is None or d > ultimo) and d <= dia:
+                    if sistema == "erp":
+                        self._liberar_erp(d)
+                    elif sistema == "cte":
+                        self._liberar_cte(d)
+            self.dia_sistema[sistema] = dia
+        self._gravar_estado(self.dia_sistema["tms"])
 
     def _dias_autorizados(self) -> list[str]:
         dias = self.catalogo["dias"]
@@ -264,13 +312,17 @@ class AmbienteSimulado:
             raise ErroSimulado("corte de replay fora do intervalo do catálogo")
         return [dia for dia in dias if dia <= self.ate_dia]
 
-    def avancar(self) -> str:
-        """Libera o próximo dia do replay nos três sistemas e devolve a data."""
+    def avancar(self, atrasar: set[str] | frozenset[str] = frozenset()) -> str:
+        """Libera o próximo dia do replay e devolve a data.
+
+        Os sistemas em `atrasar` (`erp`, `tms`, `cte`) ficam parados no dia em que estavam,
+        como uma fonte atrasada; os demais (e os atrasados antes) alcançam o novo dia.
+        """
         dias = self._dias_autorizados()
         i = dias.index(self.dia_atual) + 1
         if i >= len(dias):
             raise ErroSimulado("não há mais dias no replay")
-        self._liberar(dias[i])
+        self._liberar(dias[i], frozenset(atrasar))
         return dias[i]
 
     @property
@@ -307,11 +359,13 @@ class AmbienteSimulado:
 def _carregar(sim_id: str, raiz_runs: Path) -> AmbienteSimulado:
     """Reconstrói um ambiente já subido a partir do diretório (para a CLI)."""
     meta = json.loads((Path(raiz_runs) / f"sim-{sim_id}" / "ambiente.json").read_text(encoding="utf-8"))
-    amb = AmbienteSimulado(meta["empresa"], sim_id=sim_id, raiz_runs=raiz_runs,
+    amb = AmbienteSimulado(meta["empresa"], sim_id=sim_id, raiz_runs=raiz_runs, mudanca=None,
                            ate_dia=meta.get("ate_dia"), permitir_reservada=meta["empresa"] == EMPRESA_RESERVADA)
     amb.catalogo = json.loads((amb.dir_preparo / "catalogo.json").read_text(encoding="utf-8"))
     amb.credenciais = json.loads((amb.dir / "credenciais.json").read_text(encoding="utf-8"))
-    amb.dia_atual = json.loads((amb.dir_estado / "estado.json").read_text(encoding="utf-8"))["dia_atual"]
+    estado = json.loads((amb.dir_estado / "estado.json").read_text(encoding="utf-8"))
+    amb.dia_atual = estado.get("relogio", estado["dia_atual"])
+    amb.dia_sistema = estado.get("sistemas") or {s: amb.dia_atual for s in SISTEMAS}
     amb._senha_admin = meta["senha_admin"]
     return amb
 
@@ -324,15 +378,20 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--dias-iniciais", type=int)
     s.add_argument("--ate-dia", help="limite inclusivo do replay, AAAA-MM-DD")
     s.add_argument("--sem-mudanca", action="store_true")
+    s.add_argument("--renomear", help="novo nome da coluna que muda (padrão: <coluna>_v2)")
+    s.add_argument("--nova-tabela", help="dia (AAAA-MM-DD) ou 'ultimo' em que o ERP ganha erp_ocorrencias")
     s.add_argument("--medir-reservada", action="store_true", help="permite a 03_reservada (só medição)")
     for nome in ("avancar", "destruir", "status"):
         sub.add_parser(nome).add_argument("--id", required=True)
+    sub.choices["avancar"].add_argument("--atrasar", action="append", default=[], choices=SISTEMAS,
+                                        help="segura este sistema no dia anterior (fonte atrasada)")
     p.add_argument("--runs", type=Path, default=RAIZ_REPO / "runs")
     a = p.parse_args(argv)
     try:
         if a.cmd == "subir":
             amb = AmbienteSimulado(a.empresa, raiz_runs=a.runs, dias_iniciais=a.dias_iniciais, ate_dia=a.ate_dia,
-                                   mudanca=None if a.sem_mudanca else "ultimo",
+                                   mudanca=None if a.sem_mudanca else "ultimo", renomear=a.renomear,
+                                   nova_tabela=a.nova_tabela,
                                    permitir_reservada=a.medir_reservada).subir()
             meta = amb.dir / "ambiente.json"
             meta.touch(mode=0o600)
@@ -344,9 +403,10 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         amb = _carregar(a.id, a.runs)
         if a.cmd == "avancar":
-            print(amb.avancar())
+            print(amb.avancar(set(a.atrasar)))
         elif a.cmd == "status":
-            print(json.dumps({"dia_atual": amb.dia_atual, "dias_restantes": amb.dias_restantes}))
+            print(json.dumps({"dia_atual": amb.dia_atual, "sistemas": amb.dia_sistema,
+                              "dias_restantes": amb.dias_restantes}))
         else:
             amb.destruir()
         return 0

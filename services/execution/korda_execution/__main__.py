@@ -48,6 +48,27 @@ def main(argv=None):
     promover = sub.add_parser("promover", help="publicar o pacote de entrega no destino local autorizado")
     promover.add_argument("run_id")
     promover.add_argument("destino")
+    manut = sub.add_parser("manutencao", help="manutenção da infra entregue (PoC em replay sintético)")
+    msub = manut.add_subparsers(dest="acao_manutencao", required=True)
+    verificar = msub.add_parser("verificar", help="carregar o dia novo do replay e diagnosticar em código")
+    verificar.add_argument("projeto")
+    verificar.add_argument("--dia", required=True, help="dia novo do replay (AAAA-MM-DD), depois do as_of aprovado")
+    verificar.add_argument("--fontes", type=Path, default=RAIZ_REPO / "data/synthetic/output/01_demo")
+    simulado = verificar.add_argument_group("eventos do replay (simulação; num cliente real eles só acontecem)")
+    simulado.add_argument("--renomear", nargs="?", const="", metavar="NOVO_NOME",
+                          help="a data realizada das entregas do TMS muda de nome no dia novo (padrão <coluna>_v2)")
+    simulado.add_argument("--atrasar", action="append", default=[], choices=("erp", "tms", "cte"),
+                          help="o sistema não entrega o dia novo")
+    simulado.add_argument("--fonte-nova", action="store_true", help="o ERP ganha a tabela erp_ocorrencias no dia novo")
+    aplicar = msub.add_parser("aplicar", help="versão nova (aprovação 1 herdada se as regras forem iguais) e execução")
+    aplicar.add_argument("diagnostico")
+    aplicar.add_argument("--fontes", type=Path, default=RAIZ_REPO / "data/synthetic/output/01_demo")
+    aplicar.add_argument("--run-id")
+    msub.add_parser("perguntas", help="perguntas de manutenção e seu estado").add_argument("projeto")
+    pergunta = msub.add_parser("decidir-pergunta", help="liberar (ou descartar) o envio de uma pergunta")
+    pergunta.add_argument("pergunta")
+    pergunta.add_argument("decisao", choices=("aprovar", "descartar"))
+    pergunta.add_argument("--pessoa", required=True)
     args = parser.parse_args(argv)
     try:
         raiz = args.raiz.resolve()
@@ -74,6 +95,31 @@ def main(argv=None):
                 resumo["plan_version"] = resultado["plano"]["plan_version"]
             print(json.dumps(resumo, ensure_ascii=False, indent=2))
             return 0 if resultado["estado"] == "pronto" else 3
+        elif args.comando == "manutencao":
+            from . import manutencao
+            if args.acao_manutencao == "verificar":
+                eventos = {}
+                if args.renomear is not None:
+                    eventos["mudanca"] = args.dia
+                    if args.renomear:
+                        eventos["renomear"] = args.renomear
+                if args.atrasar:
+                    eventos["atrasar"] = sorted(set(args.atrasar))
+                if args.fonte_nova:
+                    eventos["nova_tabela"] = args.dia
+                diag = manutencao.verificar(registro, args.projeto, raiz=raiz, fontes=args.fontes,
+                                            dia_novo=args.dia, eventos_replay=eventos)
+                print(json.dumps({k: diag[k] for k in ("id", "acao", "corte", "relogio", "aliases", "perguntas")}
+                                 | {"achados": [{k: a[k] for k in ("classe", "tipo", "objeto", "bloqueia")}
+                                                for a in diag["achados"]]}, ensure_ascii=False, indent=2))
+                return {"nada": 0, "nova_versao": 4, "aguardar_dados": 4, "aguardar_resposta": 5}[diag["acao"]]
+            if args.acao_manutencao == "aplicar":
+                run_id = args.run_id or None
+                resultado = manutencao.aplicar(registro, raiz, args.diagnostico, fontes=args.fontes, run_id=run_id)
+            elif args.acao_manutencao == "perguntas":
+                resultado = registro.perguntas(args.projeto)
+            else:
+                resultado = registro.decidir_pergunta(args.pergunta, args.pessoa, args.decisao == "aprovar")
         elif args.comando == "decidir-plano":
             resultado = registro.decidir_plano(args.projeto, args.versao, args.pessoa, args.decisao == "aprovar")
         elif args.comando == "decidir-entrega":

@@ -133,9 +133,10 @@ def _projetar(landing, publico, ingestao, parcial):
     return hashlib.sha256(dados).hexdigest()
 
 
-def _carga(amb, secao, landing, eventos, verificar_ativa):
+def _carga(amb, secao, landing, eventos, verificar_ativa, inventario=False):
     verificar_ativa()
-    resultado = executar_ingestao(amb.credenciais, secao, landing)
+    extra = {"inventario": True} if inventario else {}
+    resultado = executar_ingestao(amb.credenciais, secao, landing, **extra)
     if resultado["codigo"] == 3:
         eventos.emit_event("ingestao", "intervention_requested", "Ingestão interrompida para revisão da fonte.",
                            motivo="escalonamento", dia=amb.dia_atual)
@@ -151,8 +152,49 @@ def _carga(amb, secao, landing, eventos, verificar_ativa):
     return {"dia": amb.dia_atual, "carga": numero, "resultado": "carga"}
 
 
-def preparar_lote(plano, snapshot, temporario, revisao, eventos, verificar_ativa):
-    """Executa os leitores oficiais após a aprovação e retorna landing privada, pública e corte."""
+EVENTOS_REPLAY = {"base", "atrasar", "mudanca", "renomear", "nova_tabela"}
+
+
+def validar_eventos_replay(eventos_replay, as_of):
+    """`eventos_replay` (manutenção, só replay sintético): o que acontece depois do dia entregue.
+
+    {"base": último dia já entregue, "mudanca"/"renomear"/"nova_tabela": eventos do preparo do
+    simulador, "atrasar": sistemas segurados no último avanço}.
+    """
+    if (not isinstance(eventos_replay, dict) or not set(eventos_replay) <= EVENTOS_REPLAY
+            or not isinstance(eventos_replay.get("base"), str)):
+        raise ValueError("eventos de replay inválidos")
+    if not eventos_replay["base"] < as_of:
+        raise ValueError("o dia novo da manutenção deve vir depois do dia entregue")
+    if not set(eventos_replay.get("atrasar") or ()) <= {"erp", "tms", "cte"}:
+        raise ValueError("sistema desconhecido para atraso")
+
+
+def replay_de_manutencao(dataset, fontes, raiz_runs, as_of, eventos_replay):
+    """Simulador que começa carregado até o dia entregue e para em `as_of`, com os eventos pedidos."""
+    validar_eventos_replay(eventos_replay, as_of)
+    return AmbienteSimulado(dataset, fontes=fontes, raiz_runs=raiz_runs, ate_dia=as_of,
+                            inicio_ate=eventos_replay["base"], mudanca=eventos_replay.get("mudanca"),
+                            renomear=eventos_replay.get("renomear"), nova_tabela=eventos_replay.get("nova_tabela"))
+
+
+def _cargas_do_replay(amb, secao, landing, eventos, verificar_ativa, eventos_replay, inventario=False):
+    """Uma carga com tudo até a base e uma por dia novo; o atraso vale no último avanço."""
+    cargas = [_carga(amb, secao, landing, eventos, verificar_ativa, inventario=inventario)]
+    while amb.dias_restantes:
+        verificar_ativa()
+        ultimo = len(amb.dias_restantes) == 1
+        amb.avancar(set(eventos_replay.get("atrasar") or ()) if ultimo else set())
+        cargas.append(_carga(amb, secao, landing, eventos, verificar_ativa, inventario=inventario))
+    return cargas
+
+
+def preparar_lote(plano, snapshot, temporario, revisao, eventos, verificar_ativa, eventos_replay=None):
+    """Executa os leitores oficiais após a aprovação e retorna landing privada, pública e corte.
+
+    `eventos_replay` (manutenção, só replay sintético): reproduz a entrega até o dia base numa
+    carga e libera os dias seguintes até `as_of` com os eventos pedidos, um dia por carga.
+    """
     ingestao = plano["ingestion"] if plano["schema_version"] != "0.1.0" else {
         "level": "n0", "window": {"kind": "full_batch"}, "proposal": None, "proposal_sha256": None,
     }
@@ -164,6 +206,8 @@ def preparar_lote(plano, snapshot, temporario, revisao, eventos, verificar_ativa
     verificar_ativa()
     try:
         if nivel == "n0":
+            if eventos_replay is not None:
+                raise ValueError("o replay de manutenção exige ingestão N1")
             if janela != {"kind": "full_batch"} or ingestao["proposal"] is not None:
                 raise ValueError("o N0 exige um lote completo de arquivos exportados")
             ingerir(snapshot, landing)
@@ -173,17 +217,25 @@ def preparar_lote(plano, snapshot, temporario, revisao, eventos, verificar_ativa
             _validar_referencia(proposta)
             secao = Path(temporario) / "proposta-ingestao.json"
             secao.write_text(json.dumps(proposta, ensure_ascii=False), encoding="utf-8")
-            with AmbienteSimulado(plano["dataset"], fontes=snapshot, raiz_runs=Path(temporario),
-                                  ate_dia=janela.get("as_of"), mudanca=None) as amb:
-                cargas = [_carga(amb, secao, landing, eventos, verificar_ativa)]
-                if janela["kind"] == "full_batch":
-                    for _ in amb.dias_restantes:
-                        verificar_ativa()
-                        amb.avancar()
-                        cargas.append(_carga(amb, secao, landing, eventos, verificar_ativa))
-                replay = (amb.dia_atual, amb.catalogo["dias"][-1])
-                if janela["kind"] == "full_batch" and replay[0] != replay[1]:
-                    raise ValueError("o simulador não materializou o lote inteiro")
+            if eventos_replay is not None:
+                if janela["kind"] != "simulated_as_of":
+                    raise ValueError("o replay de manutenção exige janela simulated_as_of")
+                with replay_de_manutencao(plano["dataset"], snapshot, Path(temporario), janela["as_of"],
+                                          eventos_replay) as amb:
+                    cargas = _cargas_do_replay(amb, secao, landing, eventos, verificar_ativa, eventos_replay)
+                    replay = (amb.dia_atual, amb.catalogo["dias"][-1])
+            else:
+                with AmbienteSimulado(plano["dataset"], fontes=snapshot, raiz_runs=Path(temporario),
+                                      ate_dia=janela.get("as_of"), mudanca=None) as amb:
+                    cargas = [_carga(amb, secao, landing, eventos, verificar_ativa)]
+                    if janela["kind"] == "full_batch":
+                        for _ in amb.dias_restantes:
+                            verificar_ativa()
+                            amb.avancar()
+                            cargas.append(_carga(amb, secao, landing, eventos, verificar_ativa))
+                    replay = (amb.dia_atual, amb.catalogo["dias"][-1])
+                    if janela["kind"] == "full_batch" and replay[0] != replay[1]:
+                        raise ValueError("o simulador não materializou o lote inteiro")
         else:
             raise ValueError("nível de ingestão desconhecido")
         verificar_ativa()

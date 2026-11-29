@@ -98,6 +98,20 @@ class TestWorkerFalhaCedo(unittest.TestCase):
                 self._executar(cfg=cfg)
             self._nada_foi_reservado()
 
+    def test_02_passa_pelos_portoes_e_roteirizado_e_recusado_antes_da_sandbox(self):
+        from services.planning.korda_planning import gerar_plano
+
+        repo = Path(__file__).resolve().parents[3]
+        contexto = json.loads((repo / "data/synthetic/discovery/02_variacao/contexto_confirmado.json").read_text())
+        self.plano = gerar_plano(contexto, destino="pasta-demo", custo_estimado_centavos=0)
+        worker._validar_parametros(self.plano, "run-02")  # dataset, modelos e regras da 02 aceitos
+        with self.assertRaisesRegex(ValueError, "01_demo"):
+            self._executar(cfg=ROTEIRIZADO)
+        self._nada_foi_reservado()
+        self.plano["dataset"] = "03_reservada"
+        with self.assertRaisesRegex(Exception, "01_demo ou 02_variacao|plan"):
+            worker._validar_parametros(self.plano, "run-03")
+
     def test_plano_com_modelos_fora_do_escopo_e_recusado(self):
         for modelos, erro in (([], ValueError), (["tests/*"], ValidationError)):
             with self.subTest(modelos=modelos), self.assertRaises(erro):

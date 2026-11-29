@@ -102,6 +102,18 @@ class TestPlanoIngestao(unittest.TestCase):
         self.fonte(p, "tms")["on_schema_change"] = "ignorar"
         self.assertRecusa(p, "on_schema_change")
 
+    def test_renomeacao_declarada_e_opcional_e_validada(self):
+        p = copy.deepcopy(self.p)
+        entregas = next(o for o in self.fonte(p, "tms")["objects"] if o["name"] == "tms_entregas")
+        entregas["column_aliases"] = {"dt_baixa": ["dt_baixa_v2"]}
+        self.assertEqual(validate.validar(p), [])
+        entregas["column_aliases"] = {"dt_baixa": ["dt baixa"]}
+        self.assertTrue(validate.validar(p))  # nome fora do padrão de identificador
+        entregas["column_aliases"] = {"dt_baixa": ["x_v2"], "st_ent": ["x_v2"]}
+        self.assertRecusa(p, "column_aliases")
+        entregas["column_aliases"] = {"dt_baixa": ["st_ent"], "st_ent": ["dt_baixa_v2"]}
+        self.assertRecusa(p, "column_aliases")
+
     def test_no_maximo_tres_tentativas_de_correcao(self):
         p = copy.deepcopy(self.p)
         p["limits"]["max_correction_attempts"] = 4

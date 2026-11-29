@@ -26,6 +26,14 @@ Para reconstruir uma cópia individual do CT-e, o adaptador vincula os filhos ao
 
 Um denominador igual a zero gera um valor nulo. O meio exato é arredondado para o par, com quatro casas nos KPIs e na fração de ocupação e duas no frete médio por viagem. O valor do frete mede custo, sem atribuir economia financeira ao indicador.
 
+### Layouts e regras aceitas (01_demo e 02_variacao)
+
+O adaptador reconhece o layout pelo cabeçalho de `erp/erp_pedidos` na landing: o conjunto A (`cd_ped`, `ps_bruto`…, da 01) ou o conjunto B (`NUM_PEDIDO`, `PESO`, `CUBAGEM_M3`…, da 02, com prazo em `dd/mm/aaaa`). Os dois viram as **mesmas** relações bronze, com os mesmos nomes de coluna. O volume entra como `bronze_pedidos.volume_milesimos_m3` e `bronze_veiculos.capacidade_milesimos_m3` (inteiros, milésimos de m³); fica nulo quando a landing não traz a coluna, como no nível 1.
+
+**Renomeação declarada (manutenção, nível 1):** se o manifesto traz `plano.column_aliases` (por exemplo `{"tms/tms_entregas": {"dt_baixa": ["dt_baixa_v2"]}}`), o adaptador lê `coalesce(<canônica>, <novo nome>)`. As cargas antigas e as novas convivem na mesma landing, e a coluna renomeada conta como a canônica no reconhecimento do layout. Os nomes são validados como identificadores, e só entram os que existem no arquivo. Uma coluna obrigatória ausente e sem troca declarada falha com a lista das ausentes.
+
+`validar_regras` aceita as nove regras com os valores das duas empresas: `rateio_cte` igual a `peso` ou `volume`, e `excluir_tipos_viagem` como uma lista de tipos sem repetição (vazia na 01, `["TRF"]` na 02). As outras sete continuam fixas. O nível 1 segue só para a 01.
+
 ## Exportação e linhagem
 
 `exportar.py` abre o DuckDB em leitura e prepara `kpis.json`, `por_pedido.csv` e `por_viagem.csv` em `/work/saida/resultados`. A publicação do diretório usa renomeação atômica. O worker controla a aprovação da entrega; desde 27/11/2026 não há comparação com gabarito no fluxo (o avaliador independente é ferramenta offline).

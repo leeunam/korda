@@ -46,7 +46,72 @@ CREATE TABLE IF NOT EXISTS auditoria (
     ts TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_auditoria_plano ON auditoria(plano_id, id);
+CREATE TABLE IF NOT EXISTS perguntas_manutencao (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    plano_id INTEGER NOT NULL REFERENCES planos(id),
+    diagnostico TEXT NOT NULL,
+    pergunta TEXT NOT NULL,
+    estado TEXT NOT NULL,
+    decidida_por TEXT,
+    ts TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_perguntas_projeto ON perguntas_manutencao(project_id, estado);
 """
+
+# Manutenção: o que uma versão nova pode mudar sem nova aprovação 1 (nada de regra de negócio).
+CAMPOS_OPERACIONAIS = {"plan_version", "ingestion", "period", "construction"}
+ESTADOS_PERGUNTA = ("aguardando_aprovacao_envio", "aprovada_para_envio", "descartada")
+
+
+def _sem_aliases(proposta):
+    copia = json.loads(_json(proposta))
+    for fonte in copia["sources"]:
+        for objeto in fonte["objects"]:
+            objeto.pop("column_aliases", None)
+    return copia
+
+
+def _aliases(proposta):
+    return {f"{f['system']}/{o['name']}": o.get("column_aliases", {})
+            for f in proposta["sources"] for o in f["objects"]}
+
+
+def regras_iguais(antigo, novo):
+    """Diferenças que exigem nova aprovação 1 ([] = só mudou o operacional).
+
+    Fora de métricas, regras, tarefas, lacunas, modelos e destino, a versão de manutenção só
+    pode avançar a janela simulada, acrescentar renomeações de coluna e acrescentar uma nota
+    ao fim do documento de construção.
+    """
+    diferencas = [f"campo {chave}" for chave in sorted((set(antigo) | set(novo)) - CAMPOS_OPERACIONAIS)
+                  if antigo.get(chave) != novo.get(chave)]
+    ing_a, ing_n = antigo.get("ingestion"), novo.get("ingestion")
+    if not ing_a or not ing_n:
+        return diferencas + ["ingestão ausente"]
+    if ing_a["level"] != ing_n["level"] or ing_a["window"]["kind"] != ing_n["window"]["kind"]:
+        diferencas.append("nível ou tipo de janela da ingestão")
+    elif ing_n["window"].get("as_of", "") < ing_a["window"].get("as_of", ""):
+        diferencas.append("janela da ingestão recuou")
+    prop_a, prop_n = ing_a["proposal"], ing_n["proposal"]
+    if (prop_a is None) != (prop_n is None):
+        diferencas.append("proposta de ingestão")
+    elif prop_a is not None:
+        if _sem_aliases(prop_a) != _sem_aliases(prop_n):
+            diferencas.append("proposta de ingestão (além de renomeações)")
+        novos = _aliases(prop_n)
+        for chave, trocas in _aliases(prop_a).items():
+            for coluna, nomes in trocas.items():
+                if not set(nomes) <= set(novos.get(chave, {}).get(coluna, [])):
+                    diferencas.append(f"renomeação removida em {chave}.{coluna}")
+    con_a, con_n = antigo.get("construction"), novo.get("construction")
+    if con_a is not None:
+        if (con_n is None or con_n["model"] != con_a["model"] or con_n["synthetic"] != con_a["synthetic"]
+                or not con_n["document"].startswith(con_a["document"].rstrip())):
+            diferencas.append("documento de construção (além de nota no fim)")
+    elif con_n is not None:
+        diferencas.append("seção de construção nova")
+    return diferencas
 
 
 def _json(objeto):
@@ -134,22 +199,101 @@ class Registro:
                 db.execute("BEGIN IMMEDIATE")
                 yield db
 
+    @staticmethod
+    def _conferir_vinculo(db, plano):
+        # Uma raiz usada pelo painel tem uma revisão de entrevista congelada.
+        # Uma CLI na mesma raiz deve respeitar a mesma revogação.
+        vinculo = db.execute("SELECT * FROM operador_fontes WHERE projeto=?", (plano["project_id"],)).fetchone()
+        if vinculo:
+            origem = json.loads(vinculo["resumo"])
+            referencia = f"whatsapp/v0.2.0:{vinculo['revisao']}:{vinculo['hash']}"
+            if (origem["estado"] != "pronto" or plano["context_id"] != origem["context_id"]
+                    or plano["context_revision"] != vinculo["revisao"] or not plano["sources"]
+                    or any(f["version"] != referencia for f in plano["sources"])):
+                raise ErroAprovacao("o plano diverge da revisão de entrevista ativa neste registro")
+
     def registrar(self, plano):
         """Ativa exatamente este documento. Reenviar a versão já ativa é idempotente."""
         plano = json.loads(_json(plano))
         validar_plano(plano)
         with self._escrita() as db:
-            # Uma raiz usada pelo painel tem uma revisão de entrevista congelada.
-            # Uma CLI na mesma raiz deve respeitar a mesma revogação.
-            vinculo = db.execute("SELECT * FROM operador_fontes WHERE projeto=?", (plano["project_id"],)).fetchone()
-            if vinculo:
-                origem = json.loads(vinculo["resumo"])
-                referencia = f"whatsapp/v0.2.0:{vinculo['revisao']}:{vinculo['hash']}"
-                if (origem["estado"] != "pronto" or plano["context_id"] != origem["context_id"]
-                        or plano["context_revision"] != vinculo["revisao"] or not plano["sources"]
-                        or any(f["version"] != referencia for f in plano["sources"])):
-                    raise ErroAprovacao("o plano diverge da revisão de entrevista ativa neste registro")
+            self._conferir_vinculo(db, plano)
             return self._registrar_validado(db, plano)
+
+    def registrar_manutencao(self, plano, versao_origem, diagnostico_id):
+        """Registra a versão gerada pela manutenção a partir da versão aprovada `versao_origem`.
+
+        A aprovação 1 é herdada **só** se `regras_iguais` não achar diferença de regra; senão a
+        versão fica aguardando a decisão humana. A aprovação 2 nunca é herdada.
+        Devolve o resumo do plano, com `aprovacao_herdada` e as `diferencas` encontradas.
+        """
+        plano = json.loads(_json(plano))
+        validar_plano(plano)
+        if not isinstance(diagnostico_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", diagnostico_id):
+            raise ErroAprovacao("identificação de diagnóstico inválida")
+        with self._escrita() as db:
+            self._conferir_vinculo(db, plano)
+            origem = _atual(db, plano["project_id"], versao_origem)
+            if origem["decisao"] != "plano_aprovado":
+                raise ErroAprovacao("a manutenção parte apenas da versão aprovada e ativa")
+            if origem["plan_version"] == plano["plan_version"]:
+                raise ErroAprovacao("a manutenção não gerou uma versão diferente")
+            diferencas = regras_iguais(json.loads(origem["plano"]), plano)
+            resumo = self._registrar_validado(db, plano)
+            linha = _atual(db, plano["project_id"], plano["plan_version"])
+            _evento(db, linha["id"], None, f"versao_de_manutencao:{diagnostico_id}")
+            herdada = not diferencas and plano["state"] == "aguardando_aprovacao"
+            if herdada:
+                db.execute("UPDATE planos SET decisao='plano_aprovado' WHERE id=?", (linha["id"],))
+                _evento(db, linha["id"], None, "aprovacao_herdada_manutencao",
+                        f"korda-manutencao (regras iguais a {versao_origem[:16]})")
+                resumo = _resumo_plano(_atual(db, plano["project_id"], plano["plan_version"]))
+            return {**resumo, "aprovacao_herdada": herdada, "diferencas": diferencas}
+
+    def plano_ativo(self, project_id):
+        """Somente leitura: {plan_version, decisao, plano (texto JSON)} da versão ativa, ou None."""
+        with closing(self._conectar()) as db:
+            linha = db.execute("SELECT plan_version, decisao, plano FROM planos WHERE project_id=? "
+                               "ORDER BY id DESC LIMIT 1", (project_id,)).fetchone()
+            return dict(linha) if linha is not None else None
+
+    def registrar_perguntas(self, project_id, plan_version, diagnostico_id, perguntas):
+        """Guarda as perguntas de um diagnóstico para aprovação de envio (idempotente por id)."""
+        with self._escrita() as db:
+            linha = _atual(db, project_id, plan_version)
+            agora = datetime.now(timezone.utc).isoformat()
+            for pergunta in perguntas:
+                if db.execute("SELECT 1 FROM perguntas_manutencao WHERE id=?", (pergunta["id"],)).fetchone():
+                    continue
+                db.execute("""INSERT INTO perguntas_manutencao(id,project_id,plano_id,diagnostico,pergunta,estado,ts)
+                              VALUES(?,?,?,?,?,'aguardando_aprovacao_envio',?)""",
+                           (pergunta["id"], project_id, linha["id"], diagnostico_id, _json(pergunta), agora))
+                _evento(db, linha["id"], None, f"pergunta_registrada:{pergunta['id']}")
+        return self.perguntas(project_id)
+
+    def perguntas(self, project_id, estado=None):
+        if estado is not None and estado not in ESTADOS_PERGUNTA:
+            raise ErroAprovacao("estado de pergunta desconhecido")
+        with closing(self._conectar()) as db:
+            linhas = db.execute("""SELECT * FROM perguntas_manutencao WHERE project_id=? AND (? IS NULL OR estado=?)
+                                   ORDER BY ts, id""", (project_id, estado, estado)).fetchall()
+            return [{"id": l["id"], "diagnostico": l["diagnostico"], "estado": l["estado"],
+                     "decidida_por": l["decidida_por"], "pergunta": json.loads(l["pergunta"])} for l in linhas]
+
+    def decidir_pergunta(self, pergunta_id, pessoa, aprovar: bool):
+        """Uma pessoa libera (ou descarta) o envio. O envio em si não é feito aqui."""
+        pessoa = _revisor(pessoa, aprovar)
+        with self._escrita() as db:
+            linha = db.execute("SELECT * FROM perguntas_manutencao WHERE id=?", (pergunta_id,)).fetchone()
+            if linha is None:
+                raise ErroAprovacao("pergunta desconhecida")
+            if linha["estado"] != "aguardando_aprovacao_envio":
+                raise ErroAprovacao("a pergunta já foi decidida")
+            estado = "aprovada_para_envio" if aprovar else "descartada"
+            db.execute("UPDATE perguntas_manutencao SET estado=?, decidida_por=? WHERE id=?",
+                       (estado, pessoa, pergunta_id))
+            _evento(db, linha["plano_id"], None, f"pergunta_{estado}:{pergunta_id}", pessoa)
+        return next(p for p in self.perguntas(linha["project_id"]) if p["id"] == pergunta_id)
 
     def _registrar_validado(self, db, plano):
         """Usa a mesma transação para registrar o plano e, no painel, sua revisão de origem."""
