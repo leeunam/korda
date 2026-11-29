@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeftIcon, ArrowPathIcon, ArrowDownTrayIcon } from "@heroicons/react/24/outline";
 import { caminhoProjeto, consultar, legivel, type Fonte, type Lacuna, type Plano, type Projeto } from "@/lib/operador";
 import { AtividadeHarness, HarnessBadge, PlanejamentoIA } from "./HarnessPanel";
+import { AlvoEntrega, PublicacaoBigQuery } from "./DestinoEntrega";
 import "./operador.css";
 
 const reais = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
@@ -34,7 +35,8 @@ function Revisao({ plano }: { plano: Plano }) {
     <dl className="op-meta">
       <div><dt>Versão do plano</dt><dd className="op-hash" data-testid="plan-version">{plano.plan_version}</dd></div>
       <div><dt>Origem</dt><dd>{plano.context_id} · revisão {plano.context_revision}</dd></div>
-      <div><dt>Destino autorizado no plano</dt><dd>{plano.destination}</dd></div>
+      <div><dt>Destino autorizado no plano</dt><dd>{plano.destination}
+        {plano.destination_target?.tipo === "bigquery" && <div><small>BigQuery {plano.destination_target.projeto}.{plano.destination_target.dataset}</small></div>}</dd></div>
       <div><dt>Lote sintético</dt><dd>01_demo · ingestão {plano.ingestion_level.toUpperCase()}</dd></div>
       {plano.cost_estimate_brl_cents != null && <div><dt>Custo estimado</dt><dd>{reais.format(plano.cost_estimate_brl_cents / 100)}</dd></div>}
     </dl>
@@ -82,6 +84,9 @@ export function OperatorPanel() {
   const [erro, informarErro] = useState("");
   const [ocupado, marcar] = useState(false);
   const emCurso = useRef(false);
+  const alerta = useRef<HTMLParagraphElement>(null);
+  // O alerta fica no topo; a ação que falhou costuma estar no fim da página (ex.: Promover entrega).
+  useEffect(() => { if (erro) alerta.current?.scrollIntoView({ block: "center" }); }, [erro]);
   const geracao = useRef(0);
 
   const base = projeto ? caminhoProjeto(projeto.project_id) : "";
@@ -163,7 +168,7 @@ export function OperatorPanel() {
           <input value={id} onChange={e => mudarId(e.target.value)} required maxLength={128} placeholder="ID da entrevista" autoComplete="off" />
         </label><button className="op-primary" disabled={ocupado || !id.trim()}>Abrir projeto</button></form>
       </section>
-      {erro && <p className="op-error" role="alert">{erro}</p>}
+      {erro && <p className="op-error" role="alert" ref={alerta}>{erro}</p>}
       {projeto && <div className="op-grid"><section className="op-card">
         <div className="op-row"><h2>Descoberta</h2><button className="op-refresh" disabled={ocupado}
           onClick={() => void agir(async () => mostrar(await consultar<Projeto>(base)))}><ArrowPathIcon />Atualizar projeto</button></div>
@@ -207,12 +212,15 @@ export function OperatorPanel() {
           <div key={k}><span>{legivel(k)}</span><strong>{v == null ? "Sem valor" : k === "custo_frete_por_entrega" ? reais.format(v) : numero.format(v) + (k.endsWith("_pct") ? "%" : "")}</strong></div>)}</div>}
         {run.avaliacao && <p className="op-inset" data-testid="avaliacao"><strong>Avaliação {run.avaliacao.aprovado ? "aprovada" : "recusada"}</strong>
           {" · "}{run.avaliacao.divergencias} divergência(s) · {legivel(run.avaliacao.classe)}</p>}
+        {plano?.destination_target && runAtual && ["aguardando_aprovacao_entrega", "entrega_rejeitada", "entrega_autorizada"].includes(run.state) &&
+          <AlvoEntrega alvo={plano.destination_target} />}
         {runAtual && ["aguardando_aprovacao_entrega", "entrega_rejeitada"].includes(run.state) &&
           <Decisao key={run.run_id} entrega bloqueado={ocupado || planoSuperado} decidir={(aprovar, pessoa) =>
             comando("decidir-entrega", { run_id: run.run_id, plan_version: run.plan_version, aprovar, pessoa })} />}
         {runAtual && run.state === "entrega_autorizada" && <button className="op-primary" disabled={ocupado || planoSuperado}
           onClick={() => comando("promover", { run_id: run.run_id, plan_version: run.plan_version })}>Promover entrega</button>}
         <AtividadeHarness key={"atividade-" + run.run_id} base={base} run={run} />
+        {run.publicacao && <PublicacaoBigQuery publicacao={run.publicacao} />}
         {run.state === "promovida" && <div className="op-files"><h3>Arquivos entregues</h3>
           {run.arquivos.map(nome => <a key={nome} download={nome}
             href={base + "/runs/" + encodeURIComponent(run.run_id) + "/arquivos/" + encodeURIComponent(nome)}><ArrowDownTrayIcon />{nome}</a>)}</div>}

@@ -383,8 +383,11 @@ def zip_entrega(pasta: Path, aprovado: dict, limite: int) -> bytes:
         return buffer.getvalue()
 
 
-def entregar(registro, raiz: Path, run_id: str, destino: str) -> Path:
+def entregar(registro, raiz: Path, run_id: str, destino: str, publicar=None) -> Path:
     """Publica o pacote de entrega (revisao/<run>/entrega) sob a autorização da aprovação 2.
+
+    `publicar(pasta)`, se informado, escreve num destino externo (ex.: BigQuery) a partir da pasta
+    já conferida, ainda dentro da transação: se falhar, a execução não fica promovida e pode ser repetida.
 
     Dados e infra do pacote têm que ser exatamente os bytes aprovados; o resto (página,
     decisões, projeto) tem que bater com o manifesto.json selado pelo empacotar.
@@ -410,4 +413,6 @@ def entregar(registro, raiz: Path, run_id: str, destino: str) -> Path:
                 raise ValueError("o destino já existe com conteúdo divergente") from None
 
         _lote(pasta, preencher, comparar=comparar)
+        if publicar is not None:
+            publicar(pasta)
     return pasta

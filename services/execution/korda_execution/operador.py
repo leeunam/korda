@@ -22,6 +22,7 @@ from services.planning import korda_planning as planejamento
 
 from .aprovacoes import ErroAprovacao, Registro, _evento, _invalidar, _json, _resumo_run as consultar_run
 from .artefatos import LIMITES, _diretorio, entregar, zip_entrega
+from .destino_bigquery import ErroPublicacao, publicar as publicar_bigquery
 from .harness.config import ConfigHarness, ErroConfiguracao
 from .planejamento import planejar as planejar_construcao
 from .worker import FalhaExecucao, executar
@@ -173,7 +174,7 @@ class Operador:
     """Um processo operador por raiz. O registro SQLite permanece a autoridade dos dois gates."""
 
     def __init__(self, projeto, *, raiz, fonte, fontes, destino="painel-demo", proposta=None, executar_run=executar,
-                 cfg=None, planejar=planejar_construcao, cliente_llm=None):
+                 cfg=None, planejar=planejar_construcao, cliente_llm=None, bigquery=None, cliente_bigquery=None):
         if not ID_PROJETO.fullmatch(projeto) or not ID_PROJETO.fullmatch(destino):
             raise ValueError("Projeto ou destino local inválido.")
         self.projeto, self.fonte, self.destino = projeto, fonte, destino
@@ -182,6 +183,8 @@ class Operador:
         # A configuração do harness vem do ambiente do processo (main); sem ela, o roteirizado sem LLM.
         self.cfg = cfg or ConfigHarness.de_ambiente({"KORDA_EXECUTOR": "roteirizado"})
         self.planejar, self.cliente_llm = planejar, cliente_llm  # cliente_llm: só testes (executor falso)
+        # Destino real opcional: o destino deste operador também é publicado no BigQuery na promoção.
+        self.bigquery, self.cliente_bigquery = bigquery, cliente_bigquery
         self.raiz.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.trava = (self.raiz / "operador.lock").open("a")
         try:
@@ -334,6 +337,10 @@ class Operador:
             resumo["kpis"] = {k: bruto[k] for k in KPIS}
         if run["state"] == "promovida":
             resumo["arquivos"] = sorted([*run["manifesto"]["arquivos"], PACOTE])
+        try:
+            resumo["publicacao"] = json.loads(_arquivo(self.raiz / "publicacoes", f"{run['run_id']}.json", 1024**2))
+        except FileNotFoundError:
+            resumo["publicacao"] = None
         return resumo
 
     def estado(self):
@@ -348,10 +355,29 @@ class Operador:
                                                       "cost_estimate_brl_cents", "metrics", "rules", "gaps")}
                 resumo["plan"].update(state=linha["decisao"] or p["state"], context_sha256=fonte["hash"],
                                       ingestion_level=p["ingestion"]["level"], construction=p.get("construction"),
+                                      destination_target=self._alvo(p["destination"]),
                                       planning=self._planejamento(db, linha["id"]))
                 if fila:
                     resumo["run"] = self._resumo_run(db, fila, p)
             return resumo
+
+    def _alvo(self, destino):
+        """Para onde a promoção escreve: sempre a pasta local; também o BigQuery, se configurado."""
+        alvo = {"tipo": "pasta", "nome": destino}
+        if self.bigquery is not None and destino == self.destino:
+            alvo = {**self.bigquery.resumo(), "nome": destino}
+        return alvo
+
+    def _publicar(self, pasta, run_id, plano):
+        try:
+            resultado = publicar_bigquery(pasta, run_id, plano["plan_version"], self.bigquery, self.cliente_bigquery)
+        except ErroPublicacao as exc:
+            raise ErroOperador(409, f"Publicação no BigQuery falhou: {exc}") from None
+        except Exception as exc:  # erros do cliente Google (credencial, permissão, rede)
+            raise ErroOperador(502, f"Publicação no BigQuery falhou: {type(exc).__name__}: {str(exc)[:300]}") from None
+        destino = self.raiz / "publicacoes"
+        destino.mkdir(mode=0o700, exist_ok=True)
+        (destino / f"{run_id}.json").write_text(json.dumps(resultado, ensure_ascii=False), encoding="utf-8")
 
     def harness(self):
         """Executor configurado no processo do operador; o painel não escolhe o executor nem recebe a chave."""
@@ -481,7 +507,11 @@ class Operador:
                 if nome == "decidir-entrega":
                     self.registro.decidir_entrega(fila["run_id"], corpo["pessoa"], corpo["aprovar"])
                 elif self.registro.consultar(fila["run_id"])["state"] != "promovida":
-                    entregar(self.registro, self.raiz, fila["run_id"], plano["destination"])
+                    publicar = None
+                    if self._alvo(plano["destination"])["tipo"] == "bigquery":
+                        def publicar(pasta, run_id=fila["run_id"]):
+                            self._publicar(pasta, run_id, plano)
+                    entregar(self.registro, self.raiz, fila["run_id"], plano["destination"], publicar=publicar)
             return self.estado()
 
     def eventos(self, run_id):

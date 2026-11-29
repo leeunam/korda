@@ -87,7 +87,8 @@ export async function encaminhar(pedido: Request, rota: string[], ambiente: Reco
   try {
     const resposta = await enviar(new URL(recurso.caminho, base), {
       method: pedido.method, headers, body: corpo, cache: "no-store", redirect: "error",
-      signal: AbortSignal.any([pedido.signal, AbortSignal.timeout(30000)]),
+      // Promover pode carregar várias tabelas num warehouse externo (BigQuery): dá mais tempo.
+      signal: AbortSignal.any([pedido.signal, AbortSignal.timeout(rota[2] === "promover" ? 180000 : 30000)]),
     });
     const saida = new Headers({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
     if (recurso.arquivo && resposta.ok) {
