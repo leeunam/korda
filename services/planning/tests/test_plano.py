@@ -10,7 +10,8 @@ from jsonschema.exceptions import ValidationError
 
 P2 = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(P2))
-from korda_planning import gerar_plano, validar_plano
+from korda_planning import anexar_construcao, gerar_plano, validar_plano
+from korda_planning.plano import VALIDADOR
 
 EXEMPLOS = P2.parents[1] / "packages/contracts/context/v0.1.0/examples"
 
@@ -42,11 +43,11 @@ class TestPlano(unittest.TestCase):
         self.assertEqual(plano["rules"]["rateio_cte"]["confirmed_by"]["role"], "financeiro")
         metricas = plano["metrics"]
         self.assertIn("rateio_cte", metricas["custo_frete_por_entrega"]["rule_keys"])
-        self.assertIn("cte/*.xml", metricas["custo_frete_por_entrega"]["input_files"])
+        self.assertIn("cte/cte_evento.parquet", metricas["custo_frete_por_entrega"]["input_files"])
         self.assertEqual(set(metricas["otif_pct"]["rule_keys"]),
                          {"no_prazo", "completo", "sem_data_realizada", "prazo_conta_sabado", "excluir_tipos_viagem"})
         self.assertEqual(metricas["ocupacao_pct"]["rule_keys"], ["ocupacao_unidade"])
-        self.assertIn("tms/tms_veiculos.csv", metricas["ocupacao_pct"]["input_files"])
+        self.assertIn("tms/tms_veiculos.parquet", metricas["ocupacao_pct"]["input_files"])
         validar_plano(plano)
         feitos = set()
         for tarefa in plano["tasks"]:
@@ -95,7 +96,10 @@ class TestPlano(unittest.TestCase):
     def test_dataset_vinculado_sem_inferir_empresa_desconhecida(self):
         plano = gerar_plano(self.confirmado)
         self.assertEqual(plano["dataset"], "01_demo")
-        self.assertEqual(plano["editable_models"], ["models/prata_ctes.sql"])
+        self.assertEqual(set(plano["editable_models"]), {
+            "models/prata_ctes.sql", "models/prata_rateios.sql", "models/ouro_por_pedido.sql",
+            "models/ouro_por_viagem.sql", "models/ouro_kpis.sql",
+        })
         self.confirmado["project_id"] = "outro"
         pendente = gerar_plano(self.confirmado)
         self.assertIsNone(pendente["dataset"])
@@ -103,6 +107,50 @@ class TestPlano(unittest.TestCase):
         variante = gerar_plano(self.confirmado, dataset="02_variacao")
         self.assertNotEqual(variante["plan_version"], pendente["plan_version"])
         validar_plano(variante)
+
+    def test_contexto_da_02_gera_plano_executavel_com_os_nomes_do_conjunto_b(self):
+        contexto = json.loads((P2.parents[1] / "data/synthetic/discovery/02_variacao/contexto_confirmado.json")
+                              .read_text(encoding="utf-8"))
+        plano = gerar_plano(contexto, destino="pasta-demo", custo_estimado_centavos=0)
+        validar_plano(plano)
+        self.assertEqual((plano["dataset"], plano["state"]), ("02_variacao", "aguardando_aprovacao"))
+        self.assertEqual(len(plano["editable_models"]), 5)
+        self.assertEqual(plano["rules"]["rateio_cte"]["value"], "volume")
+        self.assertEqual(plano["rules"]["excluir_tipos_viagem"]["value"], ["TRF"])
+        juncoes = plano["metrics"]["custo_frete_por_entrega"]["joins"]
+        self.assertIn("TMS.PEDIDO = ERP.NUM_PEDIDO", juncoes)
+        self.assertNotIn("TMS.nr_ped = ERP.cd_ped", juncoes)
+
+    def test_schema_v01_aceita_caminho_ou_padrao_somente_em_models(self):
+        arquivo = P2.parents[1] / "packages/contracts/plan/v0.1.0/examples/01_demo.json"
+        plano = json.loads(arquivo.read_text(encoding="utf-8"))
+        validar_plano(plano)
+        for valor in (["models/prata_ctes.sql"], ["models/*"], ["models/prata/*.sql"]):
+            with self.subTest(valor=valor):
+                VALIDADOR.validate({**plano, "editable_models": valor})
+        for valor in (["tests/*"], ["*"], ["models/**"], ["models/../tests/x.sql"], ["models/x.yml"], ["models/"]):
+            with self.subTest(valor=valor), self.assertRaises(ValidationError):
+                VALIDADOR.validate({**plano, "editable_models": valor})
+
+    def test_construcao_entra_no_hash_da_aprovacao(self):
+        base = gerar_plano(self.confirmado, destino="demo", custo_estimado_centavos=0)
+        construcao = {"document": "## Modelos\nprata_ctes", "model": "teste/falso", "synthetic": True}
+        plano = anexar_construcao(base, construcao)
+        self.assertNotIn("construction", base)
+        self.assertEqual(plano["construction"], construcao)
+        self.assertNotEqual(plano["plan_version"], base["plan_version"])
+        validar_plano(plano)
+        validar_plano(base)
+        adulterado = copy.deepcopy(plano)
+        adulterado["construction"]["document"] += "\nregra nova"
+        with self.assertRaisesRegex(ValueError, "divergentes"):
+            validar_plano(adulterado)
+        with self.assertRaisesRegex(ValueError, "já tem"):
+            anexar_construcao(plano, construcao)
+        with self.assertRaises(ValidationError):
+            anexar_construcao(base, {"document": "", "model": "m", "synthetic": True})
+        with self.assertRaises(ValidationError):
+            anexar_construcao(base, {**construcao, "extra": 1})
 
     def test_cli_exercita_geracao_e_validacao(self):
         cmd = [sys.executable, "-m", "korda_planning"]

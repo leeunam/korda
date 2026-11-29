@@ -9,6 +9,7 @@
 | Caminho | Conteúdo |
 | --- | --- |
 | [`empresas/<id>/empresa.yaml`](empresas/01_demo/empresa.yaml) | Uma por empresa (01_demo, 02_variacao, 03_reservada): fatos, faixas de anomalia, formato e nomes de coluna, `regras_referencia` e tolerâncias. Cada parâmetro tem `origem`. Também servirá à persona da entrevista simulada (P1/K04). |
+| [`discovery/02_variacao/`](discovery/02_variacao/README.md) | Contexto v0.1.0 da 02 escrito à mão (`ctx-demo-02`), sintético, com as regras propostas na `empresa.yaml` (pendentes da K02). Destrava o planejamento e a execução do cenário de ajuste. |
 | `empresas/<id>/area_atendimento.csv` | Sede e municípios atendidos, com peso de demanda. |
 | [`generator/`](generator/generate.py) | Gerador determinístico (`generate.py`), XML de CT-e (`cte_xml.py`), validação XSD (`validate_xsd.py`) e testes. |
 | [`discovery/`](discovery/README.md) | Formulário, páginas fictícias de pesquisa e roteiro da 01 para o ensaio da descoberta; personas e aceite ficam separados das entradas dos agentes. |
