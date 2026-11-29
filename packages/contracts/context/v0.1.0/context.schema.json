@@ -149,7 +149,10 @@
           "const": "America/Sao_Paulo"
         },
         "freight_link": {
-          "const": "TMS.nr_ped = ERP.cd_ped; ERP.ch_nfe = CT-e.infNFe/chave"
+          "enum": [
+            "TMS.nr_ped = ERP.cd_ped; ERP.ch_nfe = CT-e.infNFe/chave",
+            "TMS.PEDIDO = ERP.NUM_PEDIDO; ERP.CHAVE_NF = CT-e.infNFe/chave"
+          ]
         },
         "evidence_ids": {
           "type": "array",

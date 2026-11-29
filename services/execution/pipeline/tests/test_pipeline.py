@@ -96,12 +96,23 @@ def construir_modelos(conn):
         conn.execute(f"create table {nome} as " + sql)
 
 
+REGRAS_02 = {**REGRAS_SUPORTADAS, "rateio_cte": "volume", "excluir_tipos_viagem": ["TRF"]}
+
+
 class TestRegras(unittest.TestCase):
     def test_usa_apenas_regras_implementadas(self):
         for regras in ({}, {**REGRAS_SUPORTADAS, "deduplicar_cte": 1},
-                       {**REGRAS_SUPORTADAS, "rateio_cte": "valor"}):
+                       {**REGRAS_SUPORTADAS, "rateio_cte": "valor"},
+                       {**REGRAS_SUPORTADAS, "excluir_tipos_viagem": "TRF"},
+                       {**REGRAS_SUPORTADAS, "excluir_tipos_viagem": ["TRF", "TRF"]},
+                       {**REGRAS_SUPORTADAS, "excluir_tipos_viagem": [" TRF"]},
+                       {**REGRAS_SUPORTADAS, "ocupacao_unidade": "m3"}):
             with self.subTest(regras=regras), self.assertRaises(ValueError):
                 validar_regras(regras)
+
+    def test_aceita_as_regras_da_01_e_da_02(self):
+        validar_regras(REGRAS_SUPORTADAS)
+        validar_regras(REGRAS_02)
 
 
 @unittest.skipUnless(Environment is not None, "a renderização dos testes dbt requer Jinja2")
@@ -414,6 +425,36 @@ class TestLoteCompleto(unittest.TestCase):
             self.assertEqual(laudo["comparados"], {"kpis": 3, "por_pedido.csv": gerado["tabelas"]["erp_pedidos"],
                                                    "por_viagem.csv": gerado["viagens"]["total"]})
             self.conferir_linhagem(fontes, saida)
+
+    def test_02_variacao_layout_b_vira_o_mesmo_bronze(self):
+        from data.synthetic.generator.generate import generate
+
+        with tempfile.TemporaryDirectory() as tmp:
+            raiz = Path(tmp)
+            gerado = generate("02_variacao", output_root=raiz / "fontes")
+            fontes = raiz / "fontes/02_variacao"
+            (fontes / "_gerador").rename(raiz / "metadados-do-gerador")
+            landing = raiz / "landing"
+            landing_n0(fontes, landing)
+            self.assertEqual(Landing(landing).layout, "B")
+            with closing(sqlite3.connect(":memory:")) as conn:
+                ingerir(conn, landing, REGRAS_02)
+                n_pedidos = conn.execute("select count(*) from bronze_pedidos").fetchone()[0]
+                self.assertEqual(n_pedidos, gerado["tabelas"]["erp_pedidos"])
+                # data prometida em dd/mm/aaaa vira ISO; volume e capacidade em milésimos de m³.
+                prazo, volume = conn.execute("select data_prevista, volume_milesimos_m3 from bronze_pedidos "
+                                             "where pedido_id = '100001'").fetchone()
+                self.assertRegex(prazo, r"^\d{4}-\d{2}-\d{2}$")
+                self.assertGreater(volume, 0)
+                self.assertEqual(conn.execute("select count(*) from bronze_pedidos where volume_milesimos_m3 is null")
+                                 .fetchone(), (0,))
+                self.assertEqual(conn.execute("select min(capacidade_milesimos_m3) from bronze_veiculos").fetchone(),
+                                 (16000,))
+                self.assertGreater(conn.execute("select count(*) from bronze_viagens where tipo_viagem = 'TRF'")
+                                   .fetchone()[0], 0)
+                colunas = [c[1] for c in conn.execute("pragma table_info(bronze_entregas)")]
+                self.assertEqual(colunas[4:], ["entrega_id", "pedido_id", "viagem_id", "baixa_original",
+                                               "data_realizada", "qt_entregue"])
 
     def conferir_linhagem(self, fontes, saida):
         tabelas = {}
