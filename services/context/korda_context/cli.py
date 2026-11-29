@@ -92,7 +92,8 @@ def run(args, settings, repo):
         result = []
         for name in (settings.organizer_model, settings.interviewer_model):
             model = JsonModel(api_key=settings.llm_api_key.get_secret_value(), base_url=settings.llm_url,
-                              model=name, max_tokens=128)
+                              model=name, max_tokens=settings.max_output_tokens,
+                              reasoning_effort=settings.llm_reasoning_effort)
             if model('Retorne somente JSON {"ok":true}.', 'Verificação técnica sintética.') != {"ok": True}:
                 raise ValueError("Modelo não satisfez o smoke test JSON")
             result.append(model.last_usage)

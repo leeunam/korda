@@ -245,9 +245,11 @@ def make_queue(settings: Settings):
             MetaCloudClient(settings.meta_access_token.get_secret_value(), settings.meta_graph_version),
             DeepgramClient(settings.deepgram_api_key.get_secret_value()),
             JsonModel(api_key=settings.llm_api_key.get_secret_value(), base_url=settings.llm_url,
-                      model=settings.organizer_model, max_tokens=settings.max_output_tokens),
+                      model=settings.organizer_model, max_tokens=settings.max_output_tokens,
+                      reasoning_effort=settings.llm_reasoning_effort),
             JsonModel(api_key=settings.llm_api_key.get_secret_value(), base_url=settings.llm_url,
-                      model=settings.interviewer_model, max_tokens=settings.max_output_tokens), enqueue)
+                      model=settings.interviewer_model, max_tokens=settings.max_output_tokens,
+                      reasoning_effort=settings.llm_reasoning_effort), enqueue)
         pipeline.process(project_id)
 
     return app, enqueue

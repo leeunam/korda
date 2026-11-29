@@ -96,6 +96,15 @@ contextctl provider-check verifica a presença das configurações; contextctl m
 faz uma chamada sintética por modelo e pode gerar custo. CONTEXT_REAL_PROVIDERS=true
 é obrigatório para iniciar o worker real.
 
+Os modelos são configuráveis, sem fallback automático. Para a demo com os créditos
+exclusivos do Feita, foi autorizada a troca dos dois modelos para
+`deepseek/deepseek-v4.1-flash-1017`. O catálogo desse modelo no Feita documenta
+`reasoning_effort`: configure `CONTEXT_LLM_REASONING_EFFORT=low` para testar
+menor esforço de raciocínio, mantendo `CONTEXT_MAX_OUTPUT_TOKENS=3600`.
+Vazio omite o parâmetro e preserva o comportamento anterior. O orçamento de saída
+inclui raciocínio; respostas truncadas continuam sendo rejeitadas.
+O efeito do nível escolhido e a qualidade do contexto exigem validação real.
+
 O lease PostgreSQL permite um worker por banco, com três trabalhos concorrentes de
 projetos distintos. Jobs do mesmo projeto usam um lock. Após queda, jobs órfãos são
 recuperados sem roubar heartbeat recente; envios interrompidos ficam incertos.
