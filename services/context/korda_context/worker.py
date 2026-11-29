@@ -107,6 +107,7 @@ class Pipeline:
                         source = session.get_input(row["correction_of_input_id"]) if row.get("correction_of_input_id") else row
                         new = Organizer(self._model(session, self.organizer_model)).organize(
                             context, row["id"], text, participant, project["required_topics"], pending,
+                            question_topic=challenge["question_data"].get("topic") if challenge else None,
                             input_kind=row["kind"], transcription_version=transcription["version"] if transcription else None,
                             source_id=source["message_id"], input_timestamp=source["sent_at"],
                             correction_input_ids=[source["id"]] if row.get("correction_of_input_id") else [])

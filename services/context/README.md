@@ -100,10 +100,22 @@ Os modelos são configuráveis, sem fallback automático. Para a demo com os cr�
 exclusivos do Feita, foi autorizada a troca dos dois modelos para
 `deepseek/deepseek-v4.1-flash-1017`. O catálogo desse modelo no Feita documenta
 `reasoning_effort`: configure `CONTEXT_LLM_REASONING_EFFORT=low` para testar
-menor esforço de raciocínio, mantendo `CONTEXT_MAX_OUTPUT_TOKENS=3600`.
+menor esforço de raciocínio. O ensaio atual usa `CONTEXT_MAX_OUTPUT_TOKENS=6000`;
+os limites anteriores de 1800 e 3600 apresentaram truncamento no fluxo real.
 Vazio omite o parâmetro e preserva o comportamento anterior. O orçamento de saída
 inclui raciocínio; respostas truncadas continuam sendo rejeitadas.
 O efeito do nível escolhido e a qualidade do contexto exigem validação real.
+
+O organizador recebe uma projeção da revisão: fatos dos tópicos relacionados à
+pergunta e ao texto atual, confirmações pendentes, correções de transcrição e
+vizinhos diretos das relações. Um índice dos demais fatos e os bloqueios globais
+permanecem visíveis. Quando não há tópico identificável, são enviados os fatos
+ativos compactados. O arquivo completo de evidências, confirmações anteriores e
+IDs de mensagens processadas não entra no prompt; permanece persistido.
+A proposta contém somente alterações, aplicadas e validadas contra a revisão
+completa. Isso não modifica o contrato público nem a exportação do contexto.
+Reduzir a entrada não garante que um provedor respeite o orçamento de raciocínio;
+o consumo e a qualidade ainda devem ser medidos no fluxo real.
 
 O lease PostgreSQL permite um worker por banco, com três trabalhos concorrentes de
 projetos distintos. Jobs do mesmo projeto usam um lock. Após queda, jobs órfãos são
