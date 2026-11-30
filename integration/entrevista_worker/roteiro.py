@@ -22,13 +22,13 @@ RESPOSTAS = {
     "quantity_unit": ("dados-processo", "qt_itens e qt_entregue contam volumes", "Contamos as quantidades em volumes"),
     "timezone": ("dados-processo", "em America/Sao_Paulo", "Usamos o horário de São Paulo"),
     "freight_link": ("dados-processo", "TMS.nr_ped liga ao ERP.cd_ped; ERP.ch_nfe liga ao CT-e.infNFe/chave",
-                     "Ligamos o número do pedido da entrega ao código do pedido no ERP e a chave da nota do pedido à nota citada no CT-e"),
+                     "Pelo número do pedido e pela chave da nota fiscal"),
     "deduplicar_cte": ("operacao-frete", "Contamos a chave uma vez", "Contamos apenas uma vez por chave do CT-e"),
     "excluir_cancelados": ("operacao-frete", "excluímos o cancelamento homologado", "Excluímos o CT-e cancelado"),
     "excluir_tipos_viagem": ("operacao-frete", "Não excluímos tipos de viagem", "Todos os tipos de viagem entram"),
-    "no_prazo": ("operacao-otif", "incluindo o próprio dia do prazo", "Entregue até o dia previsto, inclusive"),
+    "no_prazo": ("operacao-otif", "incluindo o próprio dia do prazo", "Até o dia previsto, inclusive"),
     "completo": ("operacao-otif", "Completo exige qt_entregue >= qt_itens em volumes",
-                 "Quando os volumes entregues são iguais ou superiores aos volumes pedidos"),
+                 "Quando chegam todos os volumes pedidos ou mais"),
     "sem_data_realizada": ("operacao-otif", "Sem data realizada conta como falha", "Conta como falha no OTIF"),
     "prazo_conta_sabado": ("operacao-otif", "O prazo considera sábado", "Sábado conta como dia útil"),
     "ocupacao_unidade": ("operacao-ocupacao", "A ocupação usa kg na saída", "Comparamos o peso em quilos"),
@@ -80,8 +80,11 @@ def entrevistar(enviar):
     return pendente, documento
 
 
-def revisoes_em_memoria(project_id="entrevista-01"):
-    """Executa organizador e entrevistador reais sem Postgres para a suíte rápida."""
+def revisoes_em_memoria(project_id="entrevista-01", conversa=None):
+    """Executa organizador e entrevistador reais sem Postgres para a suíte rápida.
+
+    `conversa`, se for uma lista, recebe (papel, mensagem recebida, resposta do bot) a cada turno.
+    """
     documento = new_context(project_id, TOPICOS)
     organizador = Organizer(modelo_sem_fatos)
     entrevistador = Interviewer(redator_de_pergunta)
@@ -98,8 +101,10 @@ def revisoes_em_memoria(project_id="entrevista-01"):
             capture_key=anterior.get("capture_key"), source_id="wamid." + identificador,
             input_timestamp=f"2026-09-01T12:00:{documento.revision:02d}+00:00",
         )
-        pergunta = entrevistador.choose(documento, pessoa)
+        pergunta = entrevistador.choose(documento, pessoa, first=papel not in perguntas)
         perguntas[papel] = pergunta.model_dump() if pergunta else {}
+        if conversa is not None:
+            conversa.append((papel, texto, pergunta.text if pergunta else None))
         return export(documento), perguntas[papel]
 
     return entrevistar(enviar)

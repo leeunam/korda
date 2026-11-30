@@ -50,7 +50,8 @@ class Pipeline:
 
     def _question(self, session, participant, context):
         from .interview import Interviewer
-        question = Interviewer(self._model(session, self.interviewer_model)).choose(context, participant)
+        question = Interviewer(self._model(session, self.interviewer_model)).choose(
+            context, participant, first=not session.has_question(participant["id"]))
         if question is None:
             return
         # The interviewer owns phrasing; the application stores the binding.
@@ -76,8 +77,8 @@ class Pipeline:
                 if project["status"] == "closed" and row["received_sequence"] > project["cutoff"]:
                     break
                 if row["status"] == "failed":
-                    self._notice(session, row, "Não consegui processar uma resposta anterior. "
-                        "Peça ao operador para verificar a pendência antes de continuarmos.")
+                    self._notice(session, row, "Desculpe, tive um problema com uma mensagem anterior. 🙏 "
+                        "Uma pessoa da equipe precisa verificar essa pendência antes de continuarmos.")
                     stop = True
                 else:
                     participant = next(p for p in session.participants() if p["id"] == row["participant_id"])
@@ -129,9 +130,9 @@ class Pipeline:
                         if retry:
                             self.enqueue(session.conn, project_id, delay=10 * row["attempts"])
                         else:
-                            self._notice(session, row, "Não consegui processar sua resposta após três tentativas. "
-                                "Se enviou áudio, envie a informação por texto ou reenvie o áudio; "
-                                "o operador precisa resolver a entrada pendente.")
+                            self._notice(session, row, "Desculpe, não consegui processar sua resposta depois de três tentativas. 🙏 "
+                                "Se foi um áudio, pode mandar a informação por texto ou reenviar o áudio. "
+                                "Uma pessoa da equipe vai resolver a pendência.")
                         stop = True
                     except (PermanentChannelError, ModelError, ValueError, ValidationError) as exc:
                         fields = {"base_revision", "claims", "entities", "relations",
@@ -142,8 +143,8 @@ class Pipeline:
                         logger.warning("input_failed project=%s input=%s error_type=%s validation=%s",
                                        project_id, row["id"], type(exc).__name__, details)
                         session.mark_input(row["id"], "failed", error=type(exc).__name__)
-                        self._notice(session, row, "Não consegui validar sua resposta. "
-                            "Envie a informação por texto ou peça ao operador para verificar a pendência.")
+                        self._notice(session, row, "Desculpe, não consegui entender sua resposta com segurança. 🙏 "
+                            "Pode mandar de novo por texto? Se preferir, uma pessoa da equipe verifica a pendência.")
                         stop = True
                     else:
                         if not session.pending_inputs() and project["status"] == "active":

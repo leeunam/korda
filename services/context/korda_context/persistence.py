@@ -443,6 +443,14 @@ class ProjectSession:
             (state, error, message_id, int(increase_attempts), state, self.project_id, outbox_id),
         ).fetchone()
 
+    def has_question(self, participant_id: str) -> bool:
+        """Se o participante já recebeu (ou vai receber) alguma pergunta; canceladas e falhas não contam."""
+        return self.conn.execute(
+            """SELECT 1 FROM ctx_outbox WHERE project_id=%s AND participant_id=%s AND kind='question'
+               AND state NOT IN ('cancelled','failed') LIMIT 1""",
+            (self.project_id, participant_id),
+        ).fetchone() is not None
+
     def latest_question(self, participant_id: str) -> dict | None:
         row = self.conn.execute(
             """SELECT * FROM ctx_outbox WHERE project_id=%s AND participant_id=%s

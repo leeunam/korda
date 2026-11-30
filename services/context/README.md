@@ -88,6 +88,22 @@ Quem não souber pode explicar o que falta. Uma resposta em linguagem livre pass
 pelo organizador e volta para conferência. Um ponto ainda em aberto fica visível.
 A informação sobre os arquivos nessa etapa vem do participante cadastrado.
 
+### Mensagens do bot
+
+O texto das perguntas guiadas fica em [logistics.py](korda_context/logistics.py), e o das confirmações, conflitos, pendências e encerramento em [interview.py](korda_context/interview.py). Os avisos de falha ficam em [worker.py](korda_context/worker.py). Só as perguntas sem campo fixo, como objetivo e processo, são redigidas pelo modelo entrevistador.
+
+- A primeira pergunta para cada participante começa com uma apresentação curta.
+- Cada pergunta mostra o progresso daquele participante (`Pergunta 4 de 12`), contando apenas os assuntos que os papéis dele podem responder.
+- As opções aparecem uma por linha. Digitar uma delas exatamente registra a resposta sem chamar o modelo.
+- A confirmação mostra o assunto e o que foi anotado, e pede *confirmo*.
+- Quando o contexto fica pronto, o bot envia o resumo das regras confirmadas, agrupadas por assunto.
+
+Mudar o texto de uma opção muda a frase aceita sem modelo e o enunciado gravado, mas não o valor entregue ao planejador. Atualize junto `RESPOSTAS` em [roteiro.py](../../integration/entrevista_worker/roteiro.py). Para revisar a conversa inteira sem custo (organizador e entrevistador reais, provedor de teste, sem Meta nem LLM), rode a partir da raiz:
+
+```bash
+PYTHONPATH=services/context python -m integration.entrevista_worker.conversa
+```
+
 ## Canal e processamento
 
 GET/POST /webhooks/whatsapp verificam respectivamente CONTEXT_META_VERIFY_TOKEN e
