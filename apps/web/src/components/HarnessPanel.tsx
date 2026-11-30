@@ -71,7 +71,7 @@ export function PlanejamentoIA({ plano, harness, bloqueado, planejar }: {
       </li>)}</ul>
     </> : <>
       <p className="op-muted">O executor <strong>{harness.executor}</strong> constrói a partir de um plano escrito pela IA.
-        {harness.llm_real && <> Gerar o plano faz uma chamada a <strong>{harness.modelo}</strong> e consome créditos.</>}
+        {harness.llm_real && <> Gerar o plano faz uma chamada a <strong>{harness.modelo}</strong> e {harness.cobranca === "assinatura" ? "usa a cota do plano do login" : "consome créditos"}.</>}
         {" "}Depois, revise o documento e decida a aprovação 1.</p>
       {p?.state === "falhou" && <p className="op-error" role="alert">{p.erro || "O planejamento falhou."}</p>}
       {plano.state === "aguardando_aprovacao" && <button className="op-primary" disabled={bloqueado} onClick={planejar}>

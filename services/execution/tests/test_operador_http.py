@@ -18,6 +18,7 @@ from korda_execution.artefatos import inventario
 from korda_execution.harness.cliente_chat import ClienteChatFalso, RespostaChat
 from korda_execution.harness.config import ConfigHarness
 from korda_execution.operador import ErroOperador, FonteEntrevista, Operador
+from korda_execution.worker import FalhaExecucao
 from korda_execution.operador_http import Handler
 
 
@@ -316,6 +317,30 @@ class TestOperadorConstrucaoIA(BaseOperador):
         self.op.acao("planejar", v)
         self.aguardar()
         self.assertEqual(len(self.cliente.pedidos), 1)
+
+    def test_claude_cli_exige_construcao_e_planeja_pelo_login_do_plano(self):
+        # Sem a construção, a execução aprovada falharia no worker (construcao.preparar): o painel deve
+        # pedir o planejamento antes da aprovação 1, como no chat.
+        self.op.fechar()
+        cfg = ConfigHarness.de_ambiente({"KORDA_EXECUTOR": "claude_cli", "KORDA_PERMITIR_LLM_REAL": "1"})
+        chamadas = []
+
+        def planejar(plano, contexto, *, raiz, cfg, cliente_llm):
+            chamadas.append(cfg.executor)
+            raise FalhaExecucao("sessão do CLI recusada no teste")
+
+        self.op = Operador(self.projeto, raiz=self.raiz / "runs-cli", fontes=self.raiz / "fontes", fonte=self.fonte,
+                           executar_run=self.executar, cfg=cfg, planejar=planejar)
+        base = self.importar()
+        self.assertTrue(base["harness"]["exige_construcao"])
+        self.assertEqual(base["harness"]["cobranca"], "assinatura")
+        v = {"plan_version": base["plan"]["plan_version"]}
+        with self.assertRaisesRegex(ErroOperador, "construção"):
+            self.op.acao("decidir-plano", {**v, "pessoa": "Revisora", "aprovar": True})
+        self.op.acao("planejar", v)
+        self.aguardar()
+        self.assertEqual(chamadas, ["claude_cli"])
+        self.assertEqual(self.op.estado()["plan"]["planning"]["state"], "falhou")
 
     def test_falha_do_planejamento_fica_visivel_e_pode_ser_repetida(self):
         v = {"plan_version": self.importar()["plan"]["plan_version"]}

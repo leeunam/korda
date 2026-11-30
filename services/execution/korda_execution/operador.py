@@ -41,7 +41,7 @@ MAX_EVENTOS = 400
 CAMPOS_MEDICAO = ("executor", "modelo", "synthetic", "chamadas", "tentativas", "turnos", "tokens_entrada",
                   "tokens_saida", "custo_usd", "custo_centavos", "custo_completo", "orcamento_usd", "duracao_s")
 # Executores que exigem o plano de construção (planejar) antes da aprovação 1.
-COM_CONSTRUCAO = ("chat", "falso")
+COM_CONSTRUCAO = ("chat", "claude_cli", "falso")
 
 
 class ErroOperador(ValueError):
@@ -383,6 +383,7 @@ class Operador:
         """Executor configurado no processo do operador; o painel não escolhe o executor nem recebe a chave."""
         return {"executor": self.cfg.executor, "modelo": self.cfg.modelo if self.cfg.usa_llm else None,
                 "llm_real": self.cfg.usa_llm, "exige_construcao": self.cfg.executor in COM_CONSTRUCAO,
+                "cobranca": self.cfg.cobranca,
                 "orcamento_usd": self.cfg.orcamento_execucao_usd if self.cfg.usa_llm else None}
 
     def _planejamento(self, db, plano_id):

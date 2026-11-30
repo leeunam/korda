@@ -197,7 +197,7 @@ export function OperatorPanel() {
               decidir={(aprovar, pessoa) => comando("decidir-plano", { plan_version: plano.plan_version, aprovar, pessoa })} />
           </>}
           {plano.state === "plano_aprovado" && (!runAtual || run?.state === "falhou") && harness?.llm_real &&
-            <p className="op-muted">A execução usa <strong>{harness.modelo}</strong> para construir e corrigir os modelos e consome créditos
+            <p className="op-muted">A execução usa <strong>{harness.modelo}</strong> para construir e corrigir os modelos e {harness.cobranca === "assinatura" ? "usa a cota do plano do login" : "consome créditos"}
               {harness.orcamento_usd != null && <> até o teto configurado</>}.</p>}
           {plano.state === "plano_aprovado" && (!runAtual || run?.state === "falhou") &&
             <button className="op-primary" disabled={ocupado || planoSuperado} onClick={() => comando("executar", { plan_version: plano.plan_version,
