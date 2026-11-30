@@ -55,7 +55,7 @@ def test_registered_role_controls_confirmation_not_participant_name():
     question = Interviewer(no_model).choose(context, impostor)
     assert question.claim_ids == []
     assert "financeiro" in question.text and "permanece pendente" in question.text
-    assert "Você confirma" not in question.text
+    assert "confirmo" not in question.text
     assert context.state == "rascunho"
 
 
@@ -84,8 +84,8 @@ def test_confirmed_claim_is_not_asked_again_and_ready_does_not_grant_approval():
     context = confirmed_context()
     question = Interviewer(no_model).choose(context, FINANCE)
     assert question.topic == "encerramento" and question.claim_ids == []
-    assert "aguarda" in question.text
-    assert "Você confirma" not in question.text and "aprovado" not in question.text
+    assert "revisa tudo" in question.text
+    assert "confirmo" not in question.text and "aprovado" not in question.text
 
 
 @pytest.mark.parametrize("state", ["pausada", "encerrada"])
@@ -145,3 +145,61 @@ def test_declared_claim_without_gap_still_gets_confirmation_challenge():
     data["gaps"] = []
     context = ContextDocument.model_validate(data)
     assert Interviewer(no_model).choose(context, FINANCE).claim_ids == [context.claims[0].id]
+
+
+def _logistics_context():
+    from korda_context.logistics import FIELDS
+    topics = {f.topic: "operacao" for f in FIELDS.values()}
+    topics["frete_rateio"] = "financeiro"
+    return new_context("synthetic-company", topics)
+
+
+def test_first_question_welcomes_once_and_shows_progress():
+    from korda_context.organizer import Organizer
+    context = _logistics_context()
+    first = Interviewer(no_model).choose(context, OPERATIONS, first=True)
+    assert first.text.startswith("Olá!") and "cerca de 12 perguntas" in first.text
+    assert "_Pergunta 1 de 12_" in first.text and first.capture_key
+    again = Interviewer(no_model).choose(context, OPERATIONS)
+    assert not again.text.startswith("Olá!") and again.text.startswith("_Pergunta 1 de 12_")
+    # Uma resposta confirmada avança o contador; a confirmação não repete a apresentação.
+    organizer = Organizer(no_model)
+    from korda_context.logistics import FIELDS
+    label = FIELDS[first.capture_key].choices[0][0]
+    context = organizer.organize(context, "fala-1", label, OPERATIONS, context.required_topics,
+                                 capture_key=first.capture_key)
+    challenge = Interviewer(no_model).choose(context, OPERATIONS, first=False)
+    assert challenge.claim_ids and "confirmo" in challenge.text and challenge.text.count("?") == 1
+    context = organizer.organize(context, "fala-2", "Confirmo", OPERATIONS, context.required_topics,
+                                 challenge.claim_ids)
+    assert Interviewer(no_model).choose(context, OPERATIONS).text.startswith("_Pergunta 2 de 12_")
+
+
+def test_finance_progress_counts_only_its_authorized_topics():
+    question = Interviewer(no_model).choose(_logistics_context(), FINANCE, first=True)
+    assert question.capture_key == "rateio_cte" and "_Pergunta 1 de 1_" in question.text
+
+
+def test_closing_message_summarizes_confirmed_rules_without_approval():
+    question = Interviewer(no_model).choose(confirmed_context(), FINANCE, first=True)
+    assert question.topic == "encerramento" and not question.text.startswith("Olá!")
+    assert "O rateio usa peso bruto." in question.text and "*Frete*" in question.text
+    assert "aprovado" not in question.text
+
+
+def test_other_role_pending_message_uses_readable_subjects():
+    context = _logistics_context()
+    from korda_context.organizer import Organizer
+    organizer = Organizer(no_model)
+    from korda_context.logistics import FIELDS
+    for key, field in FIELDS.items():
+        if field.topic == "frete_rateio":
+            continue
+        context = organizer.organize(context, "fala-" + key, field.choices[0][0], OPERATIONS,
+                                     context.required_topics, capture_key=key)
+        claim = next(c for c in context.claims if c.key == key)
+        context = organizer.organize(context, "conf-" + key, "Confirmo", OPERATIONS,
+                                     context.required_topics, [claim.id])
+    question = Interviewer(no_model).choose(context, OPERATIONS)
+    assert question.topic == "pendencias"
+    assert "divisão do frete entre pedidos (financeiro)" in question.text and "frete_rateio" not in question.text

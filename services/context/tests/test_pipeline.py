@@ -194,6 +194,10 @@ def test_real_interviewer_routes_two_areas_to_one_phone(repo):
     assert {c["topic"]: c["confirmation"]["role"] for c in context["claims"]} == topics
     assert {c["confirmation"]["participant_id"] for c in context["claims"]} == {participant["id"]}
     assert {message[1] for message in channel.sent} == {"synthetic-combined"}
+    # Só a primeira pergunta enviada ao participante traz a apresentação.
+    textos = [message[2] for message in channel.sent]
+    assert textos[0].startswith("Olá!") and not any(t.startswith("Olá!") for t in textos[1:])
+    assert textos[-1].startswith("Pronto, terminamos!")
 
 
 def test_failed_audio_blocks_later_text_until_explicit_resolution(repo, build):

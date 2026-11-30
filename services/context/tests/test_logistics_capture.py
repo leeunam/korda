@@ -19,14 +19,14 @@ ANSWERS = {
     "grain": ("Uma entrega por pedido.", "uma_entrega_por_pedido"),
     "quantity_unit": ("Contamos as quantidades em volumes.", "volumes"),
     "timezone": ("Usamos o horário de São Paulo.", "America/Sao_Paulo"),
-    "freight_link": ("Ligamos o número do pedido da entrega ao código do pedido no ERP e a chave da nota do pedido à nota citada no CT-e.",
+    "freight_link": ("Pelo número do pedido e pela chave da nota fiscal.",
                      "TMS.nr_ped = ERP.cd_ped; ERP.ch_nfe = CT-e.infNFe/chave"),
     "deduplicar_cte": ("Contamos apenas uma vez por chave do CT-e.", True),
     "excluir_cancelados": ("Excluímos o CT-e cancelado.", True),
     "excluir_tipos_viagem": ("Todos os tipos de viagem entram.", []),
     "rateio_cte": ("Pelo peso expedido de cada pedido.", "peso"),
-    "no_prazo": ("Entregue até o dia previsto, inclusive.", "data(dt_realizada) <= data prevista"),
-    "completo": ("Quando os volumes entregues são iguais ou superiores aos volumes pedidos.", "qt_entregue >= qt_itens"),
+    "no_prazo": ("Até o dia previsto, inclusive.", "data(dt_realizada) <= data prevista"),
+    "completo": ("Quando chegam todos os volumes pedidos ou mais.", "qt_entregue >= qt_itens"),
     "sem_data_realizada": ("Conta como falha no OTIF.", "falha"),
     "prazo_conta_sabado": ("Sábado conta como dia útil.", True),
     "ocupacao_unidade": ("Comparamos o peso em quilos.", "kg"),
@@ -106,7 +106,7 @@ def test_default_project_can_confirm_constraints_and_aggregate_with_empty_trips(
     participant = PARTICIPANTS["operacao"]
     organizer = Organizer(no_model)
     answers = {
-        "agregacao_ocupacao": "Somamos a carga de todas as viagens e dividimos pela soma das capacidades, incluindo as viagens vazias",
+        "agregacao_ocupacao": "Somando a carga e a capacidade de todas as viagens, inclusive as vazias",
         "restricoes_adicionais": "Não há restrição adicional para este lote",
     }
     for key, text in answers.items():
