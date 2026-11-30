@@ -128,3 +128,33 @@ def test_previous_revision_gets_source_gaps_only_in_the_next_revision():
     assert ctx.model_dump(mode="json") == unchanged
     assert {gap.key for gap in ctx2.gaps if gap.topic == "fontes"} == {
         "required", "claim:grain", "claim:quantity_unit", "claim:timezone", "claim:freight_link"}
+
+
+@pytest.mark.parametrize("question_topic", [None, "frete_rateio"])
+def test_capture_free_answer_keeps_vocabulary_with_compact_context(question_topic):
+    ctx = new_context("sintetica", TOPICS)
+    text = "Ainda preciso consultar como dividimos esse valor."
+
+    def unknown(system, payload):
+        data = json.loads(payload)
+        assert data["capture_key"] == "rateio_cte"
+        assert data["planning_vocabulary"]["rateio_cte"]["topic"] == "frete_rateio"
+        assert data["context"]["selected_topics"] == ["frete_rateio"]
+        assert "evidence" not in data["context"]
+        return {"base_revision": ctx.revision}
+
+    after = Organizer(unknown).organize(
+        ctx, "resposta", text, PARTICIPANTS["financeiro"], TOPICS,
+        capture_key="rateio_cte", question_topic=question_topic)
+    assert not after.claims
+    assert after.evidence[-1].quote == text
+    assert any(g.key == "claim:rateio_cte" and g.state == "aberta" for g in after.gaps)
+
+
+def test_exact_confirmation_cannot_bypass_capture_binding_validation():
+    ctx = new_context("sintetica", TOPICS)
+    with pytest.raises(ValueError, match="vínculos distintos"):
+        Organizer(no_model).organize(
+            ctx, "resposta", "confirmo", PARTICIPANTS["financeiro"], TOPICS,
+            ["pending"], capture_key="rateio_cte", question_topic="frete_rateio")
+    assert ctx.revision == 0 and not ctx.evidence

@@ -107,6 +107,7 @@ class Pipeline:
                         source = session.get_input(row["correction_of_input_id"]) if row.get("correction_of_input_id") else row
                         new = Organizer(self._model(session, self.organizer_model)).organize(
                             context, row["id"], text, participant, project["required_topics"], pending,
+                            question_topic=challenge["question_data"].get("topic") if challenge else None,
                             capture_key=challenge["question_data"].get("capture_key") if challenge else None,
                             input_kind=row["kind"], transcription_version=transcription["version"] if transcription else None,
                             source_id=source["message_id"], input_timestamp=source["sent_at"],
@@ -133,6 +134,13 @@ class Pipeline:
                                 "o operador precisa resolver a entrada pendente.")
                         stop = True
                     except (PermanentChannelError, ModelError, ValueError, ValidationError) as exc:
+                        fields = {"base_revision", "claims", "entities", "relations",
+                                  "gaps", "confirm_claim_ids"}
+                        details = [{"field": e["loc"][0] if e["loc"] and e["loc"][0] in fields
+                                    else "<context>", "type": e["type"]}
+                                   for e in exc.errors()[:20]] if isinstance(exc, ValidationError) else []
+                        logger.warning("input_failed project=%s input=%s error_type=%s validation=%s",
+                                       project_id, row["id"], type(exc).__name__, details)
                         session.mark_input(row["id"], "failed", error=type(exc).__name__)
                         self._notice(session, row, "Não consegui validar sua resposta. "
                             "Envie a informação por texto ou peça ao operador para verificar a pendência.")
@@ -246,9 +254,11 @@ def make_queue(settings: Settings):
             MetaCloudClient(settings.meta_access_token.get_secret_value(), settings.meta_graph_version),
             DeepgramClient(settings.deepgram_api_key.get_secret_value()),
             JsonModel(api_key=settings.llm_api_key.get_secret_value(), base_url=settings.llm_url,
-                      model=settings.organizer_model, max_tokens=settings.max_output_tokens),
+                      model=settings.organizer_model, max_tokens=settings.max_output_tokens,
+                      reasoning_effort=settings.llm_reasoning_effort),
             JsonModel(api_key=settings.llm_api_key.get_secret_value(), base_url=settings.llm_url,
-                      model=settings.interviewer_model, max_tokens=settings.max_output_tokens), enqueue)
+                      model=settings.interviewer_model, max_tokens=settings.max_output_tokens,
+                      reasoning_effort=settings.llm_reasoning_effort), enqueue)
         pipeline.process(project_id)
 
     return app, enqueue

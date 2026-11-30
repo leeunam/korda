@@ -1,5 +1,6 @@
 """Configuração explícita; segredos não aparecem no repr ou nos logs."""
 from pathlib import Path
+from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 import os
 
@@ -16,6 +17,7 @@ class Settings(BaseModel):
     llm_url: str = "https://api.feita.ai/gateway/v1"
     interviewer_model: str = ""
     organizer_model: str = ""
+    llm_reasoning_effort: Literal["", "none", "low", "medium", "high"] = ""
     media_dir: Path = Path("/var/lib/korda/media")
     real_providers: bool = False
     max_llm_calls_per_project: int = Field(default=120, ge=1, le=1000)

@@ -117,7 +117,7 @@ def test_delayed_yes_sent_before_the_question_does_not_consume_or_confirm(repo, 
 
 
 def test_close_processes_backlog_but_post_cutoff_input_does_not_block_ready(repo, build):
-    pipeline = build([declare, confirm])
+    pipeline = build([declare])
     first = repo.ingest(event(), enqueue)
     pipeline.process("demo")
     confirmation = repo.ingest(event("wamid.before-cutoff", text="Sim"), enqueue)
@@ -135,7 +135,7 @@ def test_close_processes_backlog_but_post_cutoff_input_does_not_block_ready(repo
     assert context["pending_input_ids"] == []
     assert context["processed_input_ids"] == [first["id"], confirmation["id"]]
     assert context["claims"][0]["state"] == "confirmada"
-    assert pipeline.organizer_model.calls == 2
+    assert pipeline.organizer_model.calls == 1
     with repo.transaction("demo") as session:
         assert session.pending_inputs() == [later["id"]]
         assert session.pending_inputs(context["cutoff_sequence"]) == []

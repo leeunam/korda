@@ -107,7 +107,7 @@ def build(repo, monkeypatch):
 
 
 def test_two_rounds_confirmation_dedup_and_restart(repo, build):
-    pipeline = build([declare, confirm])
+    pipeline = build([declare])
     first = repo.ingest(event(), enqueue)
     assert not repo.ingest(event(), enqueue)["inserted"]
     pipeline.process("demo")
@@ -124,6 +124,37 @@ def test_two_rounds_confirmation_dedup_and_restart(repo, build):
     before = pipeline.organizer_model.calls
     pipeline.process("demo")
     assert pipeline.organizer_model.calls == before
+
+
+def test_exact_confirmation_commits_without_another_organizer_call(repo, build):
+    pipeline = build([declare])
+    repo.ingest(event(), enqueue)
+    pipeline.process("demo")
+    initial = repo.read_revision("demo")
+    with repo.transaction("demo") as session:
+        calls_before = session.project()["model_calls"]
+    received = repo.ingest(event("exact-confirmation", text="confirmo"), enqueue)
+    pipeline.process("demo")
+    after = repo.read_revision("demo")
+    assert after["claims"][0]["state"] == "confirmada"
+    assert after["revision"] == initial["revision"] + 1
+    assert pipeline.organizer_model.calls == 1
+    with repo.transaction("demo") as session:
+        assert session.project()["model_calls"] == calls_before
+        assert session.get_input(received["id"])["status"] == "processed"
+
+
+def test_validation_failure_logs_safe_field_without_model_or_message_content(repo, build, caplog):
+    private_text = "synthetic-private-content-must-not-be-logged"
+    pipeline = build([{"confirm_claim_ids": private_text}])
+    received = repo.ingest(event(text=private_text), enqueue)
+    pipeline.process("demo")
+    assert "ValidationError" in caplog.text
+    assert "confirm_claim_ids" in caplog.text and "list_type" in caplog.text
+    assert received["id"] in caplog.text
+    assert private_text not in caplog.text
+    with repo.transaction("demo") as session:
+        assert session.get_input(received["id"])["status"] == "failed"
 
 
 def test_audio_evidence_keeps_original_and_transcription_version(repo, build):
@@ -154,7 +185,7 @@ def test_real_interviewer_routes_two_areas_to_one_phone(repo):
 
     channel = Channel()
     pipeline = Pipeline(Settings(database_url=repo.dsn), repo, channel, Transcriber(),
-                        Model([both, confirm, confirm]), Model([]), enqueue)
+                        Model([both]), Model([]), enqueue)
     for index, text in enumerate(("Usamos TMS e rateio por peso.", "Confirmo", "Confirmo")):
         repo.ingest(event(f"wamid.combined-{index}", text=text, phone_number_id="phone-02", wa_id="synthetic-combined"), enqueue)
         pipeline.process("combined")
@@ -250,7 +281,8 @@ def test_explicit_correction_preserves_old_rule_and_requires_new_confirmation(re
         old = body["context"]["claims"][0]["id"]
         return {"claims": [{"ref": "new", "topic": "frete", "key": "rateio", "kind": "rule",
             "statement": "O rateio usa volumes", "value": "volumes", "quote": body["current_text"], "replaces_claim_id": old}]}
-    pipeline = build([declare, confirm, correction, confirm])
+    # Exact confirmations no longer consume a synthetic provider response.
+    pipeline = build([declare, correction])
     for index, text in enumerate(("O rateio usa peso bruto.", "Sim", "Corrigindo: o rateio usa volumes.", "Confirmo"), 1):
         repo.ingest(event(f"wamid.synthetic-{index}", text=text), enqueue)
         pipeline.process("demo")

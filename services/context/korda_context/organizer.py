@@ -332,7 +332,65 @@ Quando a aplicação fornecer trusted_transcription_correction_input_ids, o text
 sem exigir a palavra 'corrigindo' na fala. Isso nunca confirma regras de negócio.
 Se houver ambiguidade, proponha lacuna. Vincule lacunas antigas às afirmações que as
 esclarecem, usando o mesmo topic e key da lacuna. Não descarte contradições nem histórico.
+O contexto recebido é uma projeção de leitura, não a revisão completa nem uma proposta
+para reescrevê-la. Retorne somente alterações apoiadas no texto atual.
+claim_index e blockers dão visibilidade dos demais assuntos; campos omitidos nessa
+projeção não significam ausência no projeto. Não recrie fatos apenas por estarem no índice.
+transcription_correction_claim_ids identifica fatos apoiados no áudio corrigido.
 """
+
+
+def organizer_context(document: ContextDocument, text: str, pending_ids=(), *,
+                      question_topic: str | None = None, correction_input_ids=()) -> dict:
+    """Read projection only; apply_proposal always receives the original document."""
+    known_topics = set(document.required_topics) | {c.topic for c in document.claims}
+    selected = {question_topic} if question_topic in known_topics else set()
+    words = set(re.findall(r"\w+", _normalized(text)))
+    for topic in known_topics:
+        # Shared terms such as OTIF deliberately include sibling rule topics.
+        if words & {w for w in _normalized(topic).split("_") if len(w) >= 4}:
+            selected.add(topic)
+    correction_evidence = {e.id for e in document.evidence if e.input_id in correction_input_ids}
+    correction_claims = {c.id for c in document.claims if correction_evidence & set(c.evidence_ids)}
+    selected.update(c.topic for c in document.claims if c.id in set(pending_ids) | correction_claims)
+    normalized = _normalized(text)
+    named_entities = {e.id for e in document.entities if _normalized(e.name) in normalized}
+    selected.update(e.topic for e in document.entities if e.id in named_entities)
+    for entity in document.entities:
+        if entity.id in named_entities:
+            selected.update(c.topic for c in document.claims
+                            if _normalized(entity.name) in _normalized(c.statement))
+
+    fallback = not selected
+    if fallback:
+        selected = known_topics
+    entity_ids = named_entities | {e.id for e in document.entities if e.topic in selected}
+    # One relation hop preserves cross-topic endpoints without loading the entire graph.
+    relations = [r for r in document.relations
+                 if r.topic in selected or r.source_id in entity_ids or r.target_id in entity_ids]
+    entity_ids.update(endpoint for r in relations for endpoint in (r.source_id, r.target_id))
+    selected.update(e.topic for e in document.entities if e.id in entity_ids)
+    claims = [c for c in document.claims
+              if c.topic in selected and (not fallback or c.state != "substituida")]
+    claim_fields = {"id", "topic", "key", "kind", "statement", "value", "unit",
+                    "time_scope", "state", "superseded_by", "source_verification"}
+    return {
+        "project_id": document.project_id, "revision": document.revision,
+        "synthetic": document.synthetic, "interview_status": document.interview_status,
+        "required_topics": document.required_topics,
+        "selected_topics": sorted(selected), "fallback_all_active": fallback,
+        "claims": [c.model_dump(mode="json", include=claim_fields) for c in claims],
+        "claim_index": [{"id": c.id, "topic": c.topic, "key": c.key, "state": c.state}
+                        for c in document.claims if c not in claims and c.state != "substituida"],
+        "entities": [e.model_dump(include={"id", "topic", "name", "kind"})
+                     for e in document.entities if e.id in entity_ids],
+        "relations": [r.model_dump(include={"id", "topic", "source_id", "target_id", "kind"})
+                      for r in relations],
+        "gaps": [g.model_dump(exclude={"evidence_ids"}) for g in document.gaps if g.topic in selected],
+        "blockers": [g.model_dump(include={"id", "topic", "key", "question", "state", "claim_ids"})
+                     for g in document.gaps if g.blocking and g.state != "respondida"],
+        "transcription_correction_claim_ids": sorted(correction_claims),
+    }
 
 
 LOGISTICS_PROMPT = """
@@ -352,7 +410,9 @@ class Organizer:
 
     def propose(self, context: ContextDocument | dict, text: str, participant: dict,
                 pending_confirmation_ids: tuple[str, ...] | list[str] = (), *,
-                correction_input_ids: tuple[str, ...] | list[str] = (), capture_key: str | None = None) -> Proposal:
+                question_topic: str | None = None,
+                correction_input_ids: tuple[str, ...] | list[str] = (),
+                capture_key: str | None = None) -> Proposal:
         document = ContextDocument.model_validate(context)
         vocabulary = logistics.vocabulary(document.required_topics)
         field = vocabulary.get(capture_key)
@@ -373,7 +433,9 @@ class Organizer:
                     ref="answer", topic=field.topic, key=capture_key, kind=field.kind,
                     statement=label, value=value, quote=text)])
         payload = {
-            "context": document.model_dump(mode="json"),
+            "context": organizer_context(document, text, pending_confirmation_ids,
+                                         question_topic=question_topic or (field.topic if field else None),
+                                         correction_input_ids=correction_input_ids),
             "participant": {"id": participant["id"], "role": registered_roles(participant)[0],
                             "roles": registered_roles(participant)},
             "pending_confirmation_ids": list(pending_confirmation_ids), "current_text": text,
@@ -414,8 +476,18 @@ class Organizer:
     def organize(self, context: ContextDocument | dict, input_id: str, text: str,
                  participant: dict, required_topics: dict[str, str],
                  pending_confirmation_ids: tuple[str, ...] | list[str] = (), *,
-                 capture_key: str | None = None, **metadata) -> ContextDocument:
-        proposal = self.propose(context, text, participant, pending_confirmation_ids,
-                                correction_input_ids=metadata.get("correction_input_ids", ()), capture_key=capture_key)
+                 capture_key: str | None = None, question_topic: str | None = None,
+                 **metadata) -> ContextDocument:
+        if (capture_key is None and metadata.get("input_kind", "text") == "text"
+                and not metadata.get("correction_input_ids")
+                and explicit_confirmation(text, len(pending_confirmation_ids))):
+            # Authority, evidence and claim state are still checked by apply_proposal.
+            document = ContextDocument.model_validate(context)
+            proposal = Proposal(base_revision=document.revision,
+                                confirm_claim_ids=list(pending_confirmation_ids))
+        else:
+            proposal = self.propose(context, text, participant, pending_confirmation_ids,
+                                    question_topic=question_topic, capture_key=capture_key,
+                                    correction_input_ids=metadata.get("correction_input_ids", ()))
         return apply_proposal(context, input_id, text, participant, proposal, required_topics,
                               pending_confirmation_ids, **metadata)
