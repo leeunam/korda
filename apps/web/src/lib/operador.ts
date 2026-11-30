@@ -29,7 +29,9 @@ export type Planejamento = {
   state: "planejando" | "pronto" | "perguntas" | "falhou"; erro?: string; perguntas?: PerguntaIA[]; medicao?: Medicao | null;
 };
 /** Executor configurado no processo do operador. O painel não escolhe o executor nem vê a chave. */
-export type Harness = { executor: string; modelo: string | null; llm_real: boolean; exige_construcao: boolean; orcamento_usd: number | null };
+export type Harness = { executor: string; modelo: string | null; llm_real: boolean; exige_construcao: boolean; orcamento_usd: number | null;
+  /** `assinatura`: login do plano (claude_cli), custo nocional; `api`: cobrado por uso. */
+  cobranca?: "api" | "assinatura" | null };
 export type EventoHarness = { step: string; type: string; message: string; attempt: number | null; ts: string; dados: Record<string, unknown> };
 export type Atividade = { run_id: string; eventos: EventoHarness[]; truncado: boolean; medicao: Medicao | null };
 export type Execucao = {
