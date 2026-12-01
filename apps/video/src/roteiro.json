@@ -1,0 +1,54 @@
+{
+  "voz": "JBFqnCBsd6RMkjVDRZzb",
+  "modelo": "eleven_multilingual_v2",
+  "cenas": [
+    {
+      "id": "problema",
+      "tipo": "motion",
+      "texto": "Toda consultoria de dados conhece esse ciclo. O cliente explica o que precisa numa reunião, alguém traduz isso em regras, o time constrói, e só na entrega descobre que o OTIF não considerava pedidos incompletos. E volta tudo para o começo."
+    },
+    {
+      "id": "solucao",
+      "tipo": "motion",
+      "texto": "A Korda encurta esse caminho. Ela conversa com o cliente, organiza evidências e lacunas, transforma tudo num plano versionado, constrói os indicadores num ambiente isolado e só entrega com aprovação humana."
+    },
+    {
+      "id": "descoberta",
+      "tipo": "tela",
+      "de": 0.3,
+      "ate": 7.0,
+      "texto": "Este é o painel do operador. Abrimos o projeto de uma transportadora fictícia e importamos a revisão congelada da entrevista, identificada por um hash. Nada do que o cliente disse se perde, e nada é inventado."
+    },
+    {
+      "id": "plano",
+      "tipo": "tela",
+      "de": 7.0,
+      "ate": 14.6,
+      "texto": "O plano define três indicadores: custo de frete por entrega, OTIF e ocupação dos veículos, com regras e testes de aceite. A consultora revisa e aprova esta versão. É a primeira aprovação."
+    },
+    {
+      "id": "execucao",
+      "tipo": "tela",
+      "de": 14.6,
+      "ate": 32.7,
+      "texto": "Só então a execução começa. Os modelos dbt são escritos numa sandbox sem rede, os testes protegidos rodam, e falhas podem ser corrigidas até três vezes. Nesta demonstração usamos o executor determinístico, sem chamada a modelo de linguagem, com dados sintéticos de ERP, TMS e CT-e."
+    },
+    {
+      "id": "entrega",
+      "tipo": "tela",
+      "de": 32.7,
+      "ate": 41.5,
+      "texto": "Com os testes passando, os indicadores aparecem para conferência. Uma segunda decisão humana autoriza a entrega, e o pacote é promovido para o destino definido no plano, com os dados, o projeto dbt e o manifesto."
+    },
+    {
+      "id": "arquitetura",
+      "tipo": "motion",
+      "texto": "Por baixo: descoberta pelo WhatsApp, planejador versionado, worker em Docker com DuckDB e dbt, e publicação no BigQuery e no Looker Studio. O executor não altera fontes, testes nem respostas esperadas para conseguir aprovação."
+    },
+    {
+      "id": "fechamento",
+      "tipo": "motion",
+      "texto": "Korda. Da conversa ao dado confiável. Equipe Undefined, Hack Brasil dois mil e vinte e seis."
+    }
+  ]
+}

@@ -3,11 +3,15 @@
   "private": true,
   "scripts": {
     "studio": "remotion studio",
-    "render": "remotion render src/index.ts HeroVideo out/hero.mp4"
+    "render": "remotion render src/index.ts HeroVideo out/hero.mp4",
+    "render:launch": "remotion render src/index.ts Launch out/korda-launch.mp4 --codec h264 --crf 17",
+    "vo": "node --env-file=.env scripts/vo.mjs"
   },
   "dependencies": {
     "@remotion/cli": "^4.0.300",
     "@remotion/google-fonts": "^4.0.300",
+    "@remotion/motion-blur": "^4.0.300",
+    "@remotion/transitions": "^4.0.300",
     "@types/react": "^19.3.3",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
