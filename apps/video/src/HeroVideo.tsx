@@ -24,7 +24,7 @@ function riseIn(t: number, delay: number, dist = 12) {
   return { opacity: p, transform: `translateY(${(1 - p) * dist}px)`, filter: `blur(${(1 - p) * 6}px)` };
 }
 
-function Scene({ t, width }: { t: number; width: number }) {
+export function Scene({ t, width }: { t: number; width: number }) {
   // Arm: slides 140px from the right over 2.8s, then "breathes" 4px on a 7s loop.
   const armP = interpolate(t, [0, 2.8], [0, 1], { ...clamp, easing: OUT });
   const floatT = Math.max(0, t - 2.8);

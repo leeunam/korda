@@ -1,0 +1,65 @@
+{
+  "voice": "eVbXsk380msCd98VvvmQ",
+  "model": "eleven_multilingual_v2",
+  "voiceSettings": {
+    "stability": 0.5,
+    "similarity_boost": 0.85,
+    "style": 0.12,
+    "use_speaker_boost": true,
+    "speed": 1.12
+  },
+  "scenes": [
+    {
+      "id": "hook",
+      "vo": "Every company wants AI. Almost none have the data ready."
+    },
+    {
+      "id": "chaos",
+      "vo": "Because the data is a mess. Scattered across ERPs, spreadsheets, and systems that don't agree."
+    },
+    {
+      "id": "cost",
+      "vo": "So teams spend weeks cleaning it by hand. Every delivery needs rework. And AI projects stall."
+    },
+    {
+      "id": "reveal",
+      "vo": "Meet Korda. We get your data ready for AI."
+    },
+    {
+      "id": "service",
+      "vo": "Service as a software, for data. AI agents do the heavy lifting: extraction, cleanup, and modeling."
+    },
+    {
+      "id": "human",
+      "vo": "And people stay in the loop. Human judgment, agent hands."
+    },
+    {
+      "id": "discovery",
+      "vo": "Korda interviews your team on WhatsApp, and freezes every answer as evidence, with the gaps it still needs."
+    },
+    {
+      "id": "plan",
+      "vo": "That becomes a versioned plan: KPIs, business rules, and acceptance tests. You approve it before anything runs."
+    },
+    {
+      "id": "build",
+      "vo": "Then agents build the models in an isolated sandbox. Protected tests decide when it's done."
+    },
+    {
+      "id": "ship",
+      "vo": "You check the numbers, approve again, and the package ships to its destination."
+    },
+    {
+      "id": "deliver",
+      "vo": "Then it's published straight to BigQuery, ready for your team."
+    },
+    {
+      "id": "honest",
+      "vo": "This demo runs on synthetic logistics data, with a deterministic executor."
+    },
+    {
+      "id": "close",
+      "vo": "Korda. Your data, ready for AI."
+    }
+  ]
+}
