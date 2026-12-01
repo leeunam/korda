@@ -2,51 +2,18 @@
 import copy
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(RAIZ / "services/planning"))
 from korda_planning import ContextoPendente, gerar_plano, preparar_contexto, validar_plano
+from korda_planning.demo import entrevista_completa, exportar
 
 
 def exemplo(versao, nome):
     return json.loads((RAIZ / f"packages/contracts/context/v{versao}/examples/{nome}.json").read_text())
-
-
-def entrevista_completa():
-    """Participantes e respostas explícitos são sintéticos, como os fixtures de origem."""
-    doc = exemplo("0.2.0", "03_confirmed")
-    legado = exemplo("0.1.0", "02_rateio_confirmado")
-    topicos = {"deduplicar_cte": "frete_deduplicacao", "excluir_cancelados": "frete_cancelamento",
-               "excluir_tipos_viagem": "frete_elegibilidade", "no_prazo": "otif_prazo", "completo": "otif_completude",
-               "sem_data_realizada": "otif_data_ausente", "prazo_conta_sabado": "otif_sabado", "ocupacao_unidade": "ocupacao_unidade"}
-    doc["required_topics"].update(dict.fromkeys(topicos.values(), "operacao"), fontes="dados")
-    valores = {k: v["value"] for k, v in legado["rules"].items() if k != "rateio_cte"}
-    perfil = {k: v for k, v in legado["source_profile"].items() if k != "evidence_ids"}
-    modelo = copy.deepcopy(doc["claims"][0])
-    for chave, valor in {**valores, **perfil}.items():
-        papel, topico = ("dados", "fontes") if chave in perfil else ("operacao", topicos[chave])
-        citacao = chave + " = " + json.dumps(valor, ensure_ascii=False)
-        referencias = []
-        for sufixo, texto in [("declaracao", citacao), ("confirmacao", "Confirmo.")]:
-            entrada = chave + "-" + sufixo
-            id_evidencia = "ev-" + entrada
-            doc["processed_input_ids"].append(entrada)
-            doc["evidence"].append({
-                **doc["evidence"][0], "id": id_evidencia, "input_id": entrada, "source_id": entrada,
-                "participant_id": "participante-" + papel, "participant_role": papel,
-                "quote": texto, "start_offset": 7, "end_offset": 7 + len(texto),
-            })
-            referencias.append(id_evidencia)
-        doc["claims"].append({
-            **modelo, "id": "claim-" + chave, "topic": topico, "key": chave, "value": valor, "statement": citacao,
-            "kind": "source" if chave in perfil else "rule",
-            "source_verification": "nao_inspecionada" if chave in perfil else None,
-            "confirmation": {"evidence_id": referencias[-1], "participant_id": "participante-" + papel, "role": papel},
-            "evidence_ids": referencias,
-        })
-    return doc
 
 
 class Ponte(unittest.TestCase):
@@ -184,3 +151,17 @@ class Ponte(unittest.TestCase):
         doc = exemplo("0.1.0", "01_rateio_pendente")
         self.assertEqual(preparar_contexto(doc)["contexto_planejamento"], doc)
         self.assertEqual(gerar_plano(doc)["state"], "rascunho")
+
+
+class ExportacaoDemo(unittest.TestCase):
+    def test_arquivo_exportado_gera_plano_valido_para_o_painel(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            arquivo = exportar(pasta, "demo")
+            doc = json.loads(arquivo.read_text(encoding="utf-8"))
+        self.assertEqual(arquivo.name, f"{doc['revision']}.json")
+        self.assertEqual((doc["project_id"], doc["synthetic"]), ("demo", True))
+        contexto = preparar_contexto(doc)
+        self.assertEqual(contexto["estado"], "pronto")
+        plano = gerar_plano(contexto["contexto_planejamento"], dataset="01_demo", destino="painel-demo",
+                            custo_estimado_centavos=0)
+        validar_plano(plano)

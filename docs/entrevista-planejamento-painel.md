@@ -10,6 +10,17 @@ O painel em `/operador` acompanha um projeto da demonstração logística. A des
 4. Opcional: para publicar a entrega num warehouse real, configure o BigQuery no operador conforme [Publicar a entrega no BigQuery](destino-bigquery.md).
 5. No processo Next configure `KORDA_OPERADOR_URL=http://127.0.0.1:8790`. Em `apps/web`, rode `pnpm install --frozen-lockfile`, `pnpm build` e `pnpm exec next start --hostname 127.0.0.1`. Acesse [o painel local](http://127.0.0.1:3000/operador). As decisões usam a identidade declarada pelo operador desta máquina. A autenticação individual de usuários de um painel público exigiria uma integração própria.
 
+## Sem a descoberta: revisão sintética local
+
+Para percorrer o painel sem PostgreSQL nem WhatsApp, grave uma revisão sintética completa no formato que o operador lê de `KORDA_OPERADOR_EXPORTS`. Ela parte dos exemplos do [contrato de contexto](../packages/contracts/context/) e traz todas as regras da `01_demo` confirmadas pelo papel cadastrado. Participantes e falas são fictícios.
+
+```bash
+PYTHONPATH=services/planning python -m korda_planning.demo --exports runs/exports --projeto demo
+export KORDA_OPERADOR_PROJETO=demo KORDA_OPERADOR_EXPORTS=runs/exports
+```
+
+Deixe `KORDA_OPERADOR_CONTEXTO_URL` vazia e siga os passos 2, 3 e 5 de [Preparar os serviços](#preparar-os-serviços). [Gerador da revisão](../services/planning/korda_planning/demo.py)
+
 ## Conferir cada etapa
 
 - Abra o projeto, consulte a revisão da entrevista e importe o conteúdo identificado pelo hash exibido. O operador busca a revisão na fonte configurada pelo servidor. Uma revisão com regra ausente, confirmação conflitante ou perfil incompleto mostra a pendência para a descoberta.
