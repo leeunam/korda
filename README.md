@@ -40,7 +40,7 @@ What runs in this repository:
 - **Interview over WhatsApp.** Text and transcribed audio become claims with evidence, open gaps and immutable context revisions. [`services/context`](services/context/README.md)
 - **Versioned plan.** Each KPI references its sources, keys, rules, formula, denominator and acceptance checks; an open question blocks only the affected KPI. [`services/planning`](services/planning/README.md)
 - **Agent build in a sandbox.** An LLM harness (Claude Code CLI or an LLM API) builds bronze, silver and gold layers with DuckDB and dbt inside a Docker container with no network. It can write only to `models/`; protected tests, sources and expected answers are out of reach. [`services/execution`](services/execution/README.md) · [`infra/sandbox`](infra/sandbox/Dockerfile)
-- **Operator panel.** Review the plan and its evidence, generate the build plan, start the run, follow the harness live (attempts, tokens, estimated cost) and give both approvals. [`apps/web`](apps/web/README.md)
+- **Run graph and operator panel.** At `/run`, in Live mode, the graph follows a real run step by step and its two gates call the operator: **Approve** signs off the plan and starts the build, **Promote** authorizes and ships the delivery. At `/operador`, review the plan and its evidence in detail, follow the harness (attempts, tokens, estimated cost) and download the package. [`apps/web`](apps/web/README.md)
 - **Delivery.** After Approval 2, the package is promoted to a local folder and, optionally, published to BigQuery with a Looker Studio dashboard. [BigQuery guide](docs/destino-bigquery.md)
 
 ## Why the numbers can be trusted
@@ -137,7 +137,7 @@ python3 -m evaluation.worker.avaliador --empresa 01_demo \
   --resultados runs/worker/revisao/judge-001/resultados --fontes data/synthetic/output/01_demo
 ```
 
-### 3. Option B: the same flow in the operator panel
+### 3. Option B: the same flow in the interface
 
 Write a synthetic, fully confirmed interview revision (no WhatsApp or PostgreSQL needed), then start the operator service in one terminal:
 
@@ -159,7 +159,14 @@ pnpm build
 pnpm exec next start --hostname 127.0.0.1
 ```
 
-Open <http://127.0.0.1:3000/operador>, open project `demo` and go through the gates: check the interview revision and import it → review the plan, its rules and evidence → **approve the plan** → start the run and follow the harness activity → check the three KPIs → **authorize the delivery** → promote → download the package. Details: [panel guide](docs/entrevista-planejamento-painel.md).
+Open <http://127.0.0.1:3000/run> and switch **Mode** to **Live**:
+
+1. Type `demo` in **Project id** and click **Connect**.
+2. Click **Import latest interview revision**. The plan appears in the graph.
+3. Type your name in **Who approves** and click **Approve** (Approval 1). The build starts in the sandbox and the graph updates as each step runs; with the default executor the agent node reads "Deterministic executor · no LLM".
+4. When the build and tests pass, click **Promote** (Approval 2). The last node reads "Delivered to …".
+
+The same flow, with the plan's rules and evidence, the harness activity, the three KPI values and the package download, is at <http://127.0.0.1:3000/operador>. Details: [panel guide](docs/entrevista-planejamento-painel.md).
 
 ### 4. Optional: let the AI agent build it
 
@@ -176,7 +183,7 @@ With a real executor, a build plan written by the LLM is required before Approva
 
 ### Just the interface
 
-Without Docker or Python, `cd apps/web && pnpm install && pnpm dev` serves the landing at `/` and, at `/run`, the run graph replaying a synthetic run (a replay, not a live execution).
+Without Docker or Python, `cd apps/web && pnpm install && pnpm dev` serves the landing at `/` and the run graph at `/run`. Its **Simulation** and **Replay** modes play a synthetic run (not a live execution); **Live** needs the operator from Option B.
 
 Repository check (structure and links): `python3 scripts/check_repo.py`.
 
@@ -185,7 +192,7 @@ Repository check (structure and links): `python3 scripts/check_repo.py`.
 | Path | What it holds |
 | --- | --- |
 | `apps/web/` | Landing page, run graph and operator panel |
-| `apps/video/` | Landing hero video (Remotion) |
+| `apps/video/` | Landing hero video and launch video (Remotion) |
 | `services/` | Context, planning and execution backends |
 | `packages/contracts/` | Versioned contracts shared between parts |
 | `data/synthetic/` | Fictional companies and the seeded ERP/TMS/CT-e generator ([details](data/synthetic/README.md)) |
