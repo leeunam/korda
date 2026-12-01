@@ -94,23 +94,98 @@ The harness runs on the host; every tool the model calls executes inside the san
 - The executor writes only the models it is allowed to; it cannot change sources, acceptance tests or expected answers.
 - OTIF requires on time **and** in full. Fixing an indicator does not prove financial savings.
 
-## Run it locally
+## Run the full product
 
-The web app (landing at `/`, run graph at `/run`), with Node 20+ and pnpm:
+Everything below uses synthetic data and needs **no API keys**: the default executor (`roteirizado`) writes reference models instead of calling an LLM, so a judge can reproduce the whole flow for free. Plan → Approval 1 → build and tests in the sandbox → Approval 2 → promoted delivery takes about 20 seconds on a laptop.
+
+**Requirements:** Linux or macOS, Python 3.11+, Docker usable by a non-root user, and Node 20+ with pnpm for the panel.
+
+### 1. Setup (once)
+
+From the repository root:
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements-worker.txt
+docker build -t korda-sandbox:dev infra/sandbox
+python data/synthetic/generator/generate.py --empresa 01_demo
+```
+
+### 2. Option A: the whole flow in the terminal
+
+```bash
+export KORDA_EXECUTOR=roteirizado
+mkdir -p runs/preparo
+python -m services.planning.korda_planning \
+  packages/contracts/context/v0.1.0/examples/02_rateio_confirmado.json \
+  --nivel-ingestao n0 --destino revisao-logistica --custo-estimado-centavos 0 \
+  > runs/preparo/plano-n0.json
+PLANO=runs/preparo/plano-n0.json; REVISOR="Judge"; RUN_ID=judge-001
+VERSAO=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["plan_version"])' "$PLANO")
+
+python -m services.execution.korda_execution registrar "$PLANO"
+python -m services.execution.korda_execution decidir-plano demo-01 "$VERSAO" aprovar --pessoa "$REVISOR"   # Approval 1
+python -m services.execution.korda_execution executar "$PLANO" --run-id "$RUN_ID"                         # build + tests in the sandbox
+python -m services.execution.korda_execution consultar "$RUN_ID"                                          # state: aguardando_aprovacao_entrega
+python -m services.execution.korda_execution decidir-entrega "$RUN_ID" aprovar --pessoa "$REVISOR"        # Approval 2
+python -m services.execution.korda_execution promover "$RUN_ID" revisao-logistica                         # state: promovida
+```
+
+What to look at:
+
+- `runs/worker/revisao/judge-001/`: `eventos.jsonl` (every step), `resultados/kpis.json`, `infra/models/*.sql` and the dbt artifacts.
+- `runs/worker/entregas/revisao-logistica/judge-001/`: the promoted package, with `entrega.json`, `decisoes.md` (each rule, its evidence and its test), `execucao.md` and `manifesto.json` (SHA-256 of every file).
+
+Then measure the run against the independent golden answers (offline, outside the flow). Expected: `"divergencias": 0`.
+
+```bash
+python3 -m evaluation.worker.avaliador --empresa 01_demo \
+  --resultados runs/worker/revisao/judge-001/resultados --fontes data/synthetic/output/01_demo
+```
+
+### 3. Option B: the same flow in the operator panel
+
+Write a synthetic, fully confirmed interview revision (no WhatsApp or PostgreSQL needed), then start the operator service in one terminal:
+
+```bash
+PYTHONPATH=services/planning python -m korda_planning.demo --exports runs/exports --projeto demo
+export KORDA_OPERADOR_TOKEN=$(python -c 'import secrets; print(secrets.token_urlsafe(32))')
+echo "$KORDA_OPERADOR_TOKEN"   # needed by the web app below
+KORDA_OPERADOR_PROJETO=demo KORDA_OPERADOR_EXPORTS=runs/exports \
+  python -m services.execution.korda_execution.operador_http          # listens on 127.0.0.1:8790
+```
+
+And the web app in another terminal, with the same token:
 
 ```bash
 cd apps/web
-pnpm install
-pnpm dev     # http://localhost:3000
+export KORDA_OPERADOR_URL=http://127.0.0.1:8790 KORDA_OPERADOR_TOKEN=<token from above>
+pnpm install --frozen-lockfile
+pnpm build
+pnpm exec next start --hostname 127.0.0.1
 ```
 
-The full flow, from a WhatsApp interview to a promoted delivery, needs Python 3.11+, Docker and the services above. Follow [From the interview to the delivery](docs/entrevista-planejamento-painel.md) and the [execution guide](services/execution/README.md). For a first dry run, the scripted executor uses reference models at zero LLM cost.
+Open <http://127.0.0.1:3000/operador>, open project `demo` and go through the gates: check the interview revision and import it → review the plan, its rules and evidence → **approve the plan** → start the run and follow the harness activity → check the three KPIs → **authorize the delivery** → promote → download the package. Details: [panel guide](docs/entrevista-planejamento-painel.md).
 
-Repository check (structure and links):
+### 4. Optional: let the AI agent build it
+
+To see the agent write the models instead of the reference SQL, set a real executor before step 2 (or before starting the operator in step 3). This calls an LLM and **uses your quota or credits**.
+
+- `claude_cli`: Claude Code with your Claude plan login, no API key. Run `claude /login` first, unset `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_CODE_USE_*`, and install `requirements-harness.txt`.
+- `chat`: an LLM API, with `KORDA_LLM_CHAVE`.
 
 ```bash
-python3 scripts/check_repo.py
+export KORDA_EXECUTOR=claude_cli KORDA_PERMITIR_LLM_REAL=1
 ```
+
+With a real executor, a build plan written by the LLM is required before Approval 1: in the terminal, run `planejar` on the plan and continue with the file it writes; in the panel, click **Gerar plano de construção**. In the recorded rehearsals this build took about 70 seconds and US$ 0.20 of notional cost. Full steps: [execution guide](services/execution/README.md) · [harness and variables](services/execution/korda_execution/harness/README.md).
+
+### Just the interface
+
+Without Docker or Python, `cd apps/web && pnpm install && pnpm dev` serves the landing at `/` and, at `/run`, the run graph replaying a synthetic run (a replay, not a live execution).
+
+Repository check (structure and links): `python3 scripts/check_repo.py`.
 
 ## Repository map
 
