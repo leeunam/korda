@@ -1,13 +1,4 @@
-<p>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="design-system/logos/korda-wordmark-white.svg">
-    <img src="design-system/logos/korda-wordmark-black.svg" alt="Korda" height="40">
-  </picture>
-</p>
-
-<!-- image: <img src="docs/assets/readme/hero.png" alt="Korda: human judgment, agent hands" width="100%"> -->
-
-### Human judgment, agent hands.
+<img src="docs/assets/readme/hero.png" alt="Korda. Human judgment, agent hands." width="100%">
 
 Korda turns client conversations into approved plans and tested data deliveries. AI agents interview the client, write the plan, build the models and run the tests. A person approves the plan before anything runs and approves the delivery before it ships.
 
@@ -21,7 +12,7 @@ Korda makes that knowledge explicit: each rule has evidence from the conversatio
 
 ## How it works
 
-<!-- image: <img src="docs/assets/readme/how-it-works.png" alt="Four steps (Understand, Plan, Build and test, Deliver) with two human approvals: after Plan and after Deliver" width="100%"> -->
+<img src="docs/assets/readme/how-it-works.png" alt="Four steps (Understand, Plan, Build and test, Deliver) with two human approvals: after Plan and after Deliver" width="100%">
 
 Four steps, two signatures. Agents do the work in between; a person decides at each gate.
 
@@ -42,6 +33,8 @@ A fictional carrier with synthetic ERP, TMS and CT-e (Brazilian freight invoice)
 - **OTIF**: orders delivered on time **and** in full.
 - **Vehicle occupancy**: load over capacity, per trip and overall.
 
+<img src="docs/assets/readme/pipeline.png" alt="ERP, TMS and CT-e sources flow through bronze, silver (deduplicated, cancelled removed, allocated) and gold layers into the three KPIs" width="100%">
+
 What runs in this repository:
 
 - **Interview over WhatsApp.** Text and transcribed audio become claims with evidence, open gaps and immutable context revisions. [`services/context`](services/context/README.md)
@@ -52,7 +45,7 @@ What runs in this repository:
 
 ## Why the numbers can be trusted
 
-<!-- image: <img src="docs/assets/readme/worked-example.png" alt="Four CT-e rows: a naive average gives R$ 237.50; deduplicating, removing the cancelled CT-e and allocating by weight gives R$ 166.67" width="100%"> -->
+<img src="docs/assets/readme/worked-example.png" alt="Four CT-e rows: a naive average gives R$ 237.50; deduplicating, removing the cancelled CT-e and allocating by weight gives R$ 166.67" width="100%">
 
 The same four freight invoices give two different answers:
 
@@ -74,7 +67,7 @@ All data, rules and results here are synthetic. They show the method on the demo
 
 ## Architecture
 
-<!-- image: <img src="docs/assets/readme/architecture.png" alt="WhatsApp interview, context service, planner, Approval 1, harness and sandbox, delivery package, Approval 2, destination; the operator panel follows every step" width="100%"> -->
+<img src="docs/assets/readme/architecture.png" alt="WhatsApp interview, context service, planner, Approval 1, harness and sandbox, delivery package, Approval 2, destination; the operator panel follows every step" width="100%">
 
 | Part | Path | Stack |
 | --- | --- | --- |
