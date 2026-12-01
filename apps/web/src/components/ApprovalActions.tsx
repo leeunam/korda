@@ -15,7 +15,7 @@ function reasonFor(step: ApprovalStep, view: RunView, mode: Mode): string | null
   }
   if (!view.allTestsPassed) {
     const passed = view.tests.filter((t) => t.passed).length;
-    return `Needs all tests passing (${passed}/3).`;
+    return `Needs all tests passing (${passed}/${mode === "live" ? 1 : 3}).`;
   }
   return view.canPromote ? null : "Promotion not requested yet.";
 }
@@ -43,7 +43,7 @@ export function ApprovalActions({
           const gate = view.gates[step];
           const reason = reasonFor(step, view, mode);
           const enabled =
-            mode === "simulation" &&
+            (mode === "simulation" || mode === "live") &&
             (step === "approval_1" ? gate === "waiting" : view.canPromote);
           return (
             <li key={step} className="flex min-h-11 items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">

@@ -11,6 +11,7 @@ import { RunGraph } from "./RunGraph";
 import { RunControls } from "./RunControls";
 import { ResizeHandle } from "./ResizeHandle";
 import { usePanelSize } from "@/lib/usePanelSize";
+import { useLiveRun } from "@/lib/useLiveRun";
 
 const source = seed.events as RunEvent[];
 
@@ -23,12 +24,33 @@ export function RunApp() {
   const [status, setStatus] = useState<PlayerStatus>("idle");
   const [selected, setSelected] = useState<StepId | null>(null);
 
+  const [pessoa, setPessoa] = useState("");
+  const live = useLiveRun(store, mode === "live");
+
+  const harness = live.projeto?.harness;
+  const labels = useMemo(
+    () =>
+      mode === "live"
+        ? {
+            totalTests: 1,
+            executor: !harness ? "Executor" : harness.llm_real ? `${harness.modelo ?? harness.executor} · ${harness.executor}` : `Deterministic executor (${harness.executor}) · no LLM`,
+          }
+        : undefined,
+    [mode, harness],
+  );
+
   const panel = usePanelSize();
   const events = useRunEvents(store);
   const view = useMemo(() => deriveState(events), [events]);
 
   // Um player por modo. Trocar de modo descarta o anterior (timers e eventos).
   useEffect(() => {
+    // Live: the operator is the source of truth; no player, the hook mirrors its state.
+    if (mode === "live") {
+      store.reset();
+
+      return;
+    }
     const p = createPlayer({ mode, source, store });
     const off = p.onStatus(setStatus);
     playerRef.current = p;
@@ -59,7 +81,7 @@ export function RunApp() {
           alt="Korda"
           className="pointer-events-none absolute top-6 left-6 z-10 h-5 w-auto select-none"
         />
-        <RunGraph view={view} selected={selected} onSelect={setSelected} />
+        <RunGraph view={view} selected={selected} onSelect={setSelected} labels={labels} />
       </main>
       {panel ? (
         <ResizeHandle
@@ -91,6 +113,7 @@ export function RunApp() {
             onPlay={() => playerRef.current?.play()}
             onPause={() => playerRef.current?.pause()}
             onRestart={() => playerRef.current?.restart()}
+            live={{ ...live, pessoa, setPessoa }}
           />
         </section>
         <aside
@@ -106,7 +129,7 @@ export function RunApp() {
               events={events}
               selected={selected}
               mode={mode}
-              onGrant={(step) => playerRef.current?.grantApproval(step)}
+              onGrant={(step) => (mode === "live" ? void live.decide(step, pessoa) : playerRef.current?.grantApproval(step))}
               onClose={() => setSelected(null)}
             />
           </div>

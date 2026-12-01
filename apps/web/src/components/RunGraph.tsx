@@ -13,7 +13,7 @@ import {
 import { useEffect, useMemo, useRef, type RefObject } from "react";
 import type { RunView } from "@/lib/derive";
 import { isStep, type StepId } from "@/lib/events";
-import { buildEdges, buildNodes } from "@/lib/graph";
+import { buildEdges, buildNodes, type GraphLabels } from "@/lib/graph";
 import { AgentNode } from "./nodes/AgentNode";
 import { GateNode } from "./nodes/GateNode";
 import { PillNode } from "./nodes/PillNode";
@@ -48,12 +48,14 @@ export function RunGraph({
   view,
   selected,
   onSelect,
+  labels,
 }: {
   view: RunView;
   selected: StepId | null;
   onSelect: (step: StepId | null) => void;
+  labels?: GraphLabels;
 }) {
-  const nodes = useMemo(() => buildNodes(view, selected), [view, selected]);
+  const nodes = useMemo(() => buildNodes(view, selected, labels), [view, selected, labels]);
   const edges = useMemo(() => buildEdges(view, selected), [view, selected]);
   const autoFit = useRef(true);
   const stopAutoFit = () => {

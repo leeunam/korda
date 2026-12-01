@@ -10,6 +10,8 @@ export interface EventStore {
   append(event: RunEvent): void;
   subscribe(listener: (events: RunEvent[]) => void): () => void;
   reset(): void;
+  /** Swaps the whole list at once (live mode mirrors the operator state). */
+  replace(events: RunEvent[]): void;
 }
 
 const EMPTY: RunEvent[] = [];
@@ -32,6 +34,10 @@ export function createMemoryStore(): EventStore {
     reset() {
       if (events === EMPTY) return;
       events = EMPTY;
+      emit();
+    },
+    replace(next) {
+      events = next.length ? next : EMPTY;
       emit();
     },
   };

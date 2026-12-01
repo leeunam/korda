@@ -55,7 +55,10 @@ const EDGES: { source: StepId; target: StepId; targetHandle?: string; sourceHand
 /** Ferramentas ligam na entrada "tools" do agente: quando executam, a aresta delas anima. */
 const TOOLS = new Set<StepId>(["run_dbt", "write_hook"]);
 
-export function buildNodes(view: RunView, selected: StepId | null): KordaNode[] {
+/** Labels that depend on the source: live mode names the real executor and its single check. */
+export type GraphLabels = { executor?: string; totalTests?: number };
+
+export function buildNodes(view: RunView, selected: StepId | null, labels: GraphLabels = {}): KordaNode[] {
   const s = view.nodes;
   const passed = view.tests.filter((t) => t.passed).length;
   const blocked = view.eventsByStep.write_hook.filter((e) => e.type === "write_blocked").length;
@@ -80,7 +83,7 @@ export function buildNodes(view: RunView, selected: StepId | null): KordaNode[] 
         icon: CommandLineIcon,
         title: "run_dbt",
         description: "dbt build and acceptance tests",
-        footer: `${passed} of 3 tests passing`,
+        footer: `${passed} of ${labels.totalTests ?? 3} ${(labels.totalTests ?? 3) === 1 ? "test" : "tests"} passing`,
       },
     },
     {
@@ -100,7 +103,7 @@ export function buildNodes(view: RunView, selected: StepId | null): KordaNode[] 
       data: {
         state: s.agent,
         title: "Theseus (Executor Agent)",
-        subtitle: "Claude Agent SDK · Executor",
+        subtitle: labels.executor ?? "Claude Agent SDK · Executor",
         output: "Output: dbt models",
       },
     },

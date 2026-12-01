@@ -1,7 +1,7 @@
 import type { RunEvent } from "./events";
 import type { EventStore } from "./store";
 
-export type Mode = "simulation" | "replay";
+export type Mode = "simulation" | "replay" | "live";
 export type Speed = 1 | 4;
 export type PlayerStatus = "idle" | "playing" | "paused" | "waiting_human" | "finished";
 export type ApprovalStep = "approval_1" | "approval_2";
